@@ -133,8 +133,11 @@ on:
       redis-enabled:
         description: "Whether Redis service is enabled"
         value: ${{ jobs.setup-config.outputs.redis-enabled }}
+      redis-image:
+        description: "Redis Docker image reference for the service container (digest-pinned by default)"
+        value: ${{ jobs.setup-config.outputs.redis-image }}
       redis-version:
-        description: "Redis Docker image version"
+        description: "Tag of the Redis image, for logs and summaries"
         value: ${{ jobs.setup-config.outputs.redis-version }}
       redis-host:
         description: "Redis host for tests"
@@ -151,15 +154,69 @@ on:
       redis-health-timeout:
         description: "Redis health check timeout in seconds"
         value: ${{ jobs.setup-config.outputs.redis-health-timeout }}
-      redis-cache-force-pull:
-        description: "Whether to force pull Redis images even when cached"
-        value: ${{ jobs.setup-config.outputs.redis-cache-force-pull }}
       redis-trust-service-health:
         description: "Trust GitHub Actions service container health checks (skip redis-cli verification)"
         value: ${{ jobs.setup-config.outputs.redis-trust-service-health }}
       redis-service-mode:
         description: "Redis service mode (auto, always, never)"
         value: ${{ jobs.setup-config.outputs.redis-service-mode }}
+      postgres-enabled:
+        description: "Whether the PostgreSQL service is enabled"
+        value: ${{ jobs.setup-config.outputs.postgres-enabled }}
+      postgres-image:
+        description: "PostgreSQL Docker image reference"
+        value: ${{ jobs.setup-config.outputs.postgres-image }}
+      postgres-db:
+        description: "PostgreSQL database created at container startup"
+        value: ${{ jobs.setup-config.outputs.postgres-db }}
+      postgres-user:
+        description: "PostgreSQL superuser created at container startup"
+        value: ${{ jobs.setup-config.outputs.postgres-user }}
+      postgres-password:
+        description: "PostgreSQL test password (fixed CI test credential, not a secret)"
+        value: ${{ jobs.setup-config.outputs.postgres-password }}
+      postgres-port:
+        description: "Host port mapped to the PostgreSQL container's 5432"
+        value: ${{ jobs.setup-config.outputs.postgres-port }}
+      postgres-extensions:
+        description: "Comma-separated PostgreSQL extensions to create"
+        value: ${{ jobs.setup-config.outputs.postgres-extensions }}
+      postgres-init-sql:
+        description: "Comma-separated SQL files to run after the extensions"
+        value: ${{ jobs.setup-config.outputs.postgres-init-sql }}
+      postgres-initdb-args:
+        description: "Extra initdb arguments (POSTGRES_INITDB_ARGS)"
+        value: ${{ jobs.setup-config.outputs.postgres-initdb-args }}
+      postgres-url-env:
+        description: "Environment variable that receives the PostgreSQL connection URL"
+        value: ${{ jobs.setup-config.outputs.postgres-url-env }}
+      postgres-health-retries:
+        description: "PostgreSQL health check retry count"
+        value: ${{ jobs.setup-config.outputs.postgres-health-retries }}
+      postgres-health-interval:
+        description: "PostgreSQL health check interval as a Docker duration (e.g. 2s, 500ms)"
+        value: ${{ jobs.setup-config.outputs.postgres-health-interval }}
+      postgres-health-timeout:
+        description: "PostgreSQL health check timeout as a Docker duration (e.g. 5s)"
+        value: ${{ jobs.setup-config.outputs.postgres-health-timeout }}
+      contract-checks-enabled:
+        description: "Whether any contract check is enabled (runs the contract-checks job)"
+        value: ${{ jobs.setup-config.outputs.contract-checks-enabled }}
+      migration-lint-enabled:
+        description: "Whether the migration lint check (squawk) is enabled"
+        value: ${{ jobs.setup-config.outputs.migration-lint-enabled }}
+      migration-apply-enabled:
+        description: "Whether the migration apply check is enabled"
+        value: ${{ jobs.setup-config.outputs.migration-apply-enabled }}
+      openapi-breaking-enabled:
+        description: "Whether the OpenAPI breaking-change check (oasdiff) and changelog are enabled"
+        value: ${{ jobs.setup-config.outputs.openapi-breaking-enabled }}
+      openapi-lint-enabled:
+        description: "Whether the OpenAPI lint (vacuum) is enabled"
+        value: ${{ jobs.setup-config.outputs.openapi-lint-enabled }}
+      generated-code-enabled:
+        description: "Whether the generated-code drift check is enabled"
+        value: ${{ jobs.setup-config.outputs.generated-code-enabled }}
       is-fork-pr:
         description: "Whether this is a fork PR (true/false)"
         value: ${{ jobs.setup-config.outputs.is-fork-pr }}
@@ -239,15 +296,34 @@ jobs:
       gofortress-version: ${{ steps.extract-version.outputs.version }}
       gofortress-released: ${{ steps.extract-version.outputs.released }}
       redis-enabled: ${{ steps.redis-config.outputs.redis-enabled }}
+      redis-image: ${{ steps.redis-config.outputs.redis-image }}
       redis-version: ${{ steps.redis-config.outputs.redis-version }}
       redis-host: ${{ steps.redis-config.outputs.redis-host }}
       redis-port: ${{ steps.redis-config.outputs.redis-port }}
       redis-health-retries: ${{ steps.redis-config.outputs.redis-health-retries }}
       redis-health-interval: ${{ steps.redis-config.outputs.redis-health-interval }}
       redis-health-timeout: ${{ steps.redis-config.outputs.redis-health-timeout }}
-      redis-cache-force-pull: ${{ steps.redis-config.outputs.redis-cache-force-pull }}
       redis-trust-service-health: ${{ steps.redis-config.outputs.redis-trust-service-health }}
       redis-service-mode: ${{ steps.redis-config.outputs.redis-service-mode }}
+      postgres-enabled: ${{ steps.postgres-config.outputs.postgres-enabled }}
+      postgres-image: ${{ steps.postgres-config.outputs.postgres-image }}
+      postgres-db: ${{ steps.postgres-config.outputs.postgres-db }}
+      postgres-user: ${{ steps.postgres-config.outputs.postgres-user }}
+      postgres-password: ${{ steps.postgres-config.outputs.postgres-password }}
+      postgres-port: ${{ steps.postgres-config.outputs.postgres-port }}
+      postgres-extensions: ${{ steps.postgres-config.outputs.postgres-extensions }}
+      postgres-init-sql: ${{ steps.postgres-config.outputs.postgres-init-sql }}
+      postgres-initdb-args: ${{ steps.postgres-config.outputs.postgres-initdb-args }}
+      postgres-url-env: ${{ steps.postgres-config.outputs.postgres-url-env }}
+      postgres-health-retries: ${{ steps.postgres-config.outputs.postgres-health-retries }}
+      postgres-health-interval: ${{ steps.postgres-config.outputs.postgres-health-interval }}
+      postgres-health-timeout: ${{ steps.postgres-config.outputs.postgres-health-timeout }}
+      contract-checks-enabled: ${{ steps.contract-checks-config.outputs.contract-checks-enabled }}
+      migration-lint-enabled: ${{ steps.contract-checks-config.outputs.migration-lint-enabled }}
+      migration-apply-enabled: ${{ steps.contract-checks-config.outputs.migration-apply-enabled }}
+      openapi-breaking-enabled: ${{ steps.contract-checks-config.outputs.openapi-breaking-enabled }}
+      openapi-lint-enabled: ${{ steps.contract-checks-config.outputs.openapi-lint-enabled }}
+      generated-code-enabled: ${{ steps.contract-checks-config.outputs.generated-code-enabled }}
       is-fork-pr: ${{ steps.fork-detection.outputs.is-fork-pr }}
       fork-security-mode: ${{ steps.fork-detection.outputs.fork-security-mode }}
       completion-report-enabled: ${{ steps.config.outputs.completion-report-enabled }}
@@ -373,16 +449,20 @@ jobs:
           # tree and fails with "fatal: '<file>' is not a directory" — especially
           # when re-applying over the sparse state from the env-loader checkout
           # earlier in this same job.
+          # `**/go.mod` brings in every module's go.mod (root and nested) so
+          # configure-redis can auto-detect Redis clients from require entries.
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             .mage.yaml
             go.mod
+            **/go.mod
             go.work
             ${{ env.GO_SUM_FILE }}
             .github/env
             .github/workflows/fortress.yml
             .github/actions/load-env
             .github/actions/configure-redis
+            .github/actions/configure-postgres
             .github/actions/extract-module-dir
             .github/actions/setup-magex
             magefiles/
@@ -786,12 +866,115 @@ jobs:
         with:
           env-json: ${{ steps.load-env.outputs.env-json }}
       # --------------------------------------------------------------------
+      # Configure the opt-in PostgreSQL service using composite action
+      # --------------------------------------------------------------------
+      - name: 🐘 Configure PostgreSQL Service
+        id: postgres-config
+        uses: ./.github/actions/configure-postgres
+        with:
+          env-json: ${{ steps.load-env.outputs.env-json }}
+          # The test jobs publish Redis (or its placeholder) next to PostgreSQL, so the
+          # action rejects a PostgreSQL host port that collides with it
+          redis-enabled: ${{ steps.redis-config.outputs.redis-enabled }}
+          redis-port: ${{ steps.redis-config.outputs.redis-port }}
+      # --------------------------------------------------------------------
+      # Configure the opt-in contract checks (fortress-contract-checks.yml)
+      #
+      # contract-checks-enabled is true when any check is on; fortress.yml runs the
+      # contract-checks job only then. A new check adds its switch here.
+      # --------------------------------------------------------------------
+      - name: 🧾 Configure Contract Checks
+        id: contract-checks-config
+        run: |
+          set -euo pipefail
+          echo "🧾 Configuring contract checks..."
+
+          fail() {
+            echo "::error title=Invalid contract-checks configuration::$*"
+            exit 1
+          }
+
+          # Read from the environment set up by "Parse environment variables" above, never
+          # expression-interpolated. An unset switch (env file not synced yet) means off.
+          MIGRATION_LINT="${ENABLE_MIGRATION_LINT:-false}"
+          MIGRATION_APPLY="${ENABLE_MIGRATION_APPLY_CHECK:-false}"
+          OPENAPI_BREAKING="${ENABLE_OPENAPI_BREAKING_CHECK:-false}"
+          OPENAPI_LINT="${ENABLE_OPENAPI_LINT:-false}"
+          GENERATED_CODE="${ENABLE_GENERATED_CODE_CHECK:-false}"
+
+          for pair in \
+            "ENABLE_MIGRATION_LINT=$MIGRATION_LINT" \
+            "ENABLE_MIGRATION_APPLY_CHECK=$MIGRATION_APPLY" \
+            "ENABLE_OPENAPI_BREAKING_CHECK=$OPENAPI_BREAKING" \
+            "ENABLE_OPENAPI_LINT=$OPENAPI_LINT" \
+            "ENABLE_GENERATED_CODE_CHECK=$GENERATED_CODE"; do
+            if [[ "${pair#*=}" != "true" && "${pair#*=}" != "false" ]]; then
+              fail "${pair%%=*} must be true or false (got: ${pair#*=})"
+            fi
+          done
+
+          CONTRACT_CHECKS=false
+          if [[ "$MIGRATION_LINT" == "true" || "$MIGRATION_APPLY" == "true" ||
+            "$OPENAPI_BREAKING" == "true" || "$OPENAPI_LINT" == "true" ||
+            "$GENERATED_CODE" == "true" ]]; then
+            CONTRACT_CHECKS=true
+          fi
+
+          # The checks are MAGE-X built-ins first shipped in v1.32.0. Catch an older pinned
+          # release here, with a clear message, instead of an unknown-command failure in the
+          # contract-checks job. Local builds (MAGE_X_USE_LOCAL=true) and non-semver
+          # versions are not checked.
+          MIN_MAGEX_VERSION="v1.32.0"
+          MAGEX_VERSION="${MAGE_X_VERSION:-}"
+          if [[ "$CONTRACT_CHECKS" == "true" && "${MAGE_X_USE_LOCAL:-false}" != "true" && "$MAGEX_VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            OLDEST=$(printf '%s\n%s\n' "${MIN_MAGEX_VERSION#v}" "${MAGEX_VERSION#v}" | sort -V | head -n 1)
+            if [[ "$OLDEST" != "${MIN_MAGEX_VERSION#v}" ]]; then
+              fail "The contract checks need MAGE-X $MIN_MAGEX_VERSION or newer (magex migrations:*, openapi:*, generate:check); MAGE_X_VERSION is $MAGEX_VERSION"
+            fi
+          fi
+
+          # The apply check runs the repository's migration command against a PostgreSQL
+          # service container, and service containers only run on Linux runners.
+          if [[ "$MIGRATION_APPLY" == "true" ]]; then
+            MIGRATE_COMMAND="${MAGE_X_MIGRATE_COMMAND:-}"
+            if [[ -z "${MIGRATE_COMMAND//[[:space:]]/}" ]]; then
+              fail "ENABLE_MIGRATION_APPLY_CHECK=true needs MAGE_X_MIGRATE_COMMAND, the command that applies the migrations (e.g. MAGE_X_MIGRATE_COMMAND='go run ./cmd/migrate')"
+            fi
+            RUNNER="${PRIMARY_RUNNER:-}"
+            RUNNER_LOWER=$(printf '%s' "$RUNNER" | tr '[:upper:]' '[:lower:]')
+            if [[ "$RUNNER_LOWER" == macos* || "$RUNNER_LOWER" == windows* ]]; then
+              fail "ENABLE_MIGRATION_APPLY_CHECK=true needs a Linux PRIMARY_RUNNER for its PostgreSQL service container (got: $RUNNER)"
+            fi
+          fi
+
+          {
+            echo "contract-checks-enabled=$CONTRACT_CHECKS"
+            echo "migration-lint-enabled=$MIGRATION_LINT"
+            echo "migration-apply-enabled=$MIGRATION_APPLY"
+            echo "openapi-breaking-enabled=$OPENAPI_BREAKING"
+            echo "openapi-lint-enabled=$OPENAPI_LINT"
+            echo "generated-code-enabled=$GENERATED_CODE"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "📋 Contract checks:"
+          echo "   • Migration lint (ENABLE_MIGRATION_LINT): $MIGRATION_LINT"
+          echo "   • Migration apply check (ENABLE_MIGRATION_APPLY_CHECK): $MIGRATION_APPLY"
+          echo "   • OpenAPI breaking-change check (ENABLE_OPENAPI_BREAKING_CHECK): $OPENAPI_BREAKING"
+          echo "   • OpenAPI lint (ENABLE_OPENAPI_LINT): $OPENAPI_LINT"
+          echo "   • Generated code check (ENABLE_GENERATED_CODE_CHECK): $GENERATED_CODE"
+          if [[ "$CONTRACT_CHECKS" == "true" ]]; then
+            echo "✅ The contract-checks job will run"
+          else
+            echo "⏭️ No contract check is enabled; the contract-checks job will be skipped"
+          fi
+      # --------------------------------------------------------------------
       # Build the configuration summary (Part 1: Compact Overview)
       # --------------------------------------------------------------------
       - name: 📋 Build Configuration Summary (Part 1)
         id: config-summary-part1
         env:
           ENV_JSON: ${{ steps.load-env.outputs.env-json }}
+          CONTRACT_CHECKS_ENABLED: ${{ steps.contract-checks-config.outputs.contract-checks-enabled }}
         run: |
           UNIQUE_GO_VERSIONS='${{ steps.versions.outputs.versions }}'
           MATRIX_JSON='${{ steps.matrix.outputs.matrix }}'
@@ -853,7 +1036,7 @@ jobs:
             echo "#### 🔐 Fork PR Security" >> $GITHUB_STEP_SUMMARY
             echo "**Security Mode:** \`${{ steps.fork-detection.outputs.fork-security-mode }}\`" >> $GITHUB_STEP_SUMMARY
             echo "" >> $GITHUB_STEP_SUMMARY
-            echo "**Runs:** Setup, MAGE-X, Cache, Code Quality, Pre-Commit, Benchmarks" >> $GITHUB_STEP_SUMMARY
+            echo "**Runs:** Setup, MAGE-X, Cache, Code Quality, Pre-Commit, Benchmarks$([[ "$CONTRACT_CHECKS_ENABLED" == "true" ]] && echo ", Contract Checks")" >> $GITHUB_STEP_SUMMARY
             echo "" >> $GITHUB_STEP_SUMMARY
             echo "**Skipped:** Security Scans, Test Suite with Coverage, Release" >> $GITHUB_STEP_SUMMARY
             echo "" >> $GITHUB_STEP_SUMMARY
@@ -911,6 +1094,16 @@ jobs:
         id: config-summary-part2
         env:
           ENV_JSON: ${{ steps.load-env.outputs.env-json }}
+          # Resolved values from configure-redis (REDIS_IMAGE in the env files is the raw setting)
+          REDIS_ENABLED: ${{ steps.redis-config.outputs.redis-enabled }}
+          REDIS_IMAGE_REF: ${{ steps.redis-config.outputs.redis-image }}
+          POSTGRES_ENABLED: ${{ steps.postgres-config.outputs.postgres-enabled }}
+          POSTGRES_IMAGE: ${{ steps.postgres-config.outputs.postgres-image }}
+          MIGRATION_LINT_ENABLED: ${{ steps.contract-checks-config.outputs.migration-lint-enabled }}
+          MIGRATION_APPLY_ENABLED: ${{ steps.contract-checks-config.outputs.migration-apply-enabled }}
+          OPENAPI_BREAKING_ENABLED: ${{ steps.contract-checks-config.outputs.openapi-breaking-enabled }}
+          OPENAPI_LINT_ENABLED: ${{ steps.contract-checks-config.outputs.openapi-lint-enabled }}
+          GENERATED_CODE_ENABLED: ${{ steps.contract-checks-config.outputs.generated-code-enabled }}
         run: |
           MATRIX_JSON='${{ steps.matrix.outputs.matrix }}'
           MATRIX_COUNT=$(echo "$MATRIX_JSON" | jq '.include | length')
@@ -948,7 +1141,42 @@ jobs:
           echo "| **Race Detection** | $([ "${{ env.ENABLE_RACE_DETECTION }}" == "true" ] && echo "✅" || echo "❌") | $([ "${{ env.ENABLE_RACE_DETECTION }}" == "true" ] && echo "-race flag" || echo "No race detection") |" >> $GITHUB_STEP_SUMMARY
           echo "| **Static Analysis** | $([ "${{ env.ENABLE_STATIC_ANALYSIS }}" == "true" ] && echo "✅" || echo "❌") | $([ "${{ env.ENABLE_STATIC_ANALYSIS }}" == "true" ] && echo "go vet" || echo "Skipped") |" >> $GITHUB_STEP_SUMMARY
           echo "| **YAML Linting** | $([ "${{ env.ENABLE_YAML_LINT }}" == "true" ] && echo "✅" || echo "❌") | $([ "${{ env.ENABLE_YAML_LINT }}" == "true" ] && echo "yamlfmt" || echo "Skipped") |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Redis Service** | $([ "${{ steps.redis-config.outputs.redis-enabled }}" == "true" ] && echo "✅" || echo "❌") | $([ "${{ steps.redis-config.outputs.redis-enabled }}" == "true" ] && echo "Redis ${{ env.REDIS_VERSION }}" || echo "Not available") |" >> $GITHUB_STEP_SUMMARY
+          if [[ "$REDIS_ENABLED" == "true" ]]; then
+            echo "| **Redis Service** | ✅ | \`${REDIS_IMAGE_REF%%@*}\` |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| **Redis Service** | ❌ | Not available |" >> $GITHUB_STEP_SUMMARY
+          fi
+          if [[ "$POSTGRES_ENABLED" == "true" ]]; then
+            echo "| **PostgreSQL Service** | ✅ | \`${POSTGRES_IMAGE%%@*}\` |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| **PostgreSQL Service** | ❌ | Not available |" >> $GITHUB_STEP_SUMMARY
+          fi
+          # Contract checks (fortress-contract-checks.yml)
+          if [[ "$MIGRATION_LINT_ENABLED" == "true" ]]; then
+            echo "| **Migration Lint** | ✅ | squawk, contract checks job |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| **Migration Lint** | ❌ | Skipped |" >> $GITHUB_STEP_SUMMARY
+          fi
+          if [[ "$MIGRATION_APPLY_ENABLED" == "true" ]]; then
+            echo "| **Migration Apply Check** | ✅ | Fresh, upgrade from latest tag, schema comparison; contract checks job |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| **Migration Apply Check** | ❌ | Skipped |" >> $GITHUB_STEP_SUMMARY
+          fi
+          if [[ "$OPENAPI_BREAKING_ENABLED" == "true" ]]; then
+            echo "| **OpenAPI Breaking Check** | ✅ | oasdiff + changelog, contract checks job |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| **OpenAPI Breaking Check** | ❌ | Skipped |" >> $GITHUB_STEP_SUMMARY
+          fi
+          if [[ "$OPENAPI_LINT_ENABLED" == "true" ]]; then
+            echo "| **OpenAPI Lint** | ✅ | vacuum, contract checks job |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| **OpenAPI Lint** | ❌ | Skipped |" >> $GITHUB_STEP_SUMMARY
+          fi
+          if [[ "$GENERATED_CODE_ENABLED" == "true" ]]; then
+            echo "| **Generated Code Check** | ✅ | magex generate:check, contract checks job |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| **Generated Code Check** | ❌ | Skipped |" >> $GITHUB_STEP_SUMMARY
+          fi
           # Go docs are published by the release job, so ENABLE_RELEASE=false skips them too
           if [[ "${{ env.ENABLE_GODOCS_PUBLISHING }}" != "true" ]]; then
             GODOCS_STATUS="❌"; GODOCS_IMPACT="Skipped"
@@ -968,6 +1196,18 @@ jobs:
         id: config-summary-part3
         env:
           ENV_JSON: ${{ steps.load-env.outputs.env-json }}
+          # Resolved values from configure-redis (REDIS_IMAGE in the env files is the raw setting)
+          REDIS_ENABLED: ${{ steps.redis-config.outputs.redis-enabled }}
+          REDIS_IMAGE_REF: ${{ steps.redis-config.outputs.redis-image }}
+          REDIS_IMAGE_TAG: ${{ steps.redis-config.outputs.redis-version }}
+          REDIS_ADDRESS: ${{ steps.redis-config.outputs.redis-host }}:${{ steps.redis-config.outputs.redis-port }}
+          POSTGRES_ENABLED: ${{ steps.postgres-config.outputs.postgres-enabled }}
+          POSTGRES_IMAGE: ${{ steps.postgres-config.outputs.postgres-image }}
+          POSTGRES_DB: ${{ steps.postgres-config.outputs.postgres-db }}
+          POSTGRES_PORT: ${{ steps.postgres-config.outputs.postgres-port }}
+          POSTGRES_EXTENSIONS: ${{ steps.postgres-config.outputs.postgres-extensions }}
+          POSTGRES_INIT_SQL: ${{ steps.postgres-config.outputs.postgres-init-sql }}
+          POSTGRES_URL_ENV: ${{ steps.postgres-config.outputs.postgres-url-env }}
         run: |
           # Benchmark Configuration (collapsed, only if enabled)
           if [[ "${{ env.ENABLE_BENCHMARKS }}" == "true" ]]; then
@@ -1005,17 +1245,39 @@ jobs:
           fi
 
           # Redis Service Configuration (collapsed, only if enabled)
-          if [[ "${{ steps.redis-config.outputs.redis-enabled }}" == "true" ]]; then
-            echo "<details>" >> $GITHUB_STEP_SUMMARY
-            echo "<summary>🗄️ Redis Service</summary>" >> $GITHUB_STEP_SUMMARY
-            echo "" >> $GITHUB_STEP_SUMMARY
-            echo "| Setting | Value |" >> $GITHUB_STEP_SUMMARY
-            echo "|---------|-------|" >> $GITHUB_STEP_SUMMARY
-            echo "| **Version** | ${{ steps.redis-config.outputs.redis-version }} |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Connection** | ${{ steps.redis-config.outputs.redis-host }}:${{ steps.redis-config.outputs.redis-port }} |" >> $GITHUB_STEP_SUMMARY
-            echo "" >> $GITHUB_STEP_SUMMARY
-            echo "</details>" >> $GITHUB_STEP_SUMMARY
-            echo "" >> $GITHUB_STEP_SUMMARY
+          if [[ "$REDIS_ENABLED" == "true" ]]; then
+            {
+              echo "<details>"
+              echo "<summary>🗄️ Redis Service</summary>"
+              echo ""
+              echo "| Setting | Value |"
+              echo "|---------|-------|"
+              echo "| **Version** | $REDIS_IMAGE_TAG |"
+              echo "| **Image** | \`$REDIS_IMAGE_REF\` |"
+              echo "| **Connection** | $REDIS_ADDRESS |"
+              echo ""
+              echo "</details>"
+              echo ""
+            } >> $GITHUB_STEP_SUMMARY
+          fi
+
+          # PostgreSQL Service Configuration (collapsed, only if enabled)
+          if [[ "$POSTGRES_ENABLED" == "true" ]]; then
+            {
+              echo "<details>"
+              echo "<summary>🐘 PostgreSQL Service</summary>"
+              echo ""
+              echo "| Setting | Value |"
+              echo "|---------|-------|"
+              echo "| **Image** | \`$POSTGRES_IMAGE\` |"
+              echo "| **Connection** | 127.0.0.1:$POSTGRES_PORT/$POSTGRES_DB |"
+              echo "| **Extensions** | ${POSTGRES_EXTENSIONS:-none} |"
+              echo "| **Init SQL** | ${POSTGRES_INIT_SQL:-none} |"
+              echo "| **URL exported as** | \`$POSTGRES_URL_ENV\` |"
+              echo ""
+              echo "</details>"
+              echo ""
+            } >> $GITHUB_STEP_SUMMARY
           fi
       # --------------------------------------------------------------------
       # Build the configuration summary (Part 4: Pre-commit and Security)

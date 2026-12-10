@@ -12,6 +12,10 @@
 #    - Redis version detection and reporting
 #    - Performance tracking outputs
 #
+#  The Redis container itself is a job-level `services:` entry, which the runner
+#  pulls and starts before any step runs; this action only verifies it and exports
+#  the connection settings.
+#
 #  Usage:
 #    - uses: ./.github/actions/setup-redis-service
 #      with:
@@ -30,10 +34,6 @@ inputs:
   redis-enabled:
     description: "Whether Redis service is enabled (true/false)"
     required: true
-  redis-version:
-    description: "Redis Docker image version for caching"
-    required: false
-    default: "7-alpine"
   redis-host:
     description: "Redis host address"
     required: false
@@ -50,14 +50,6 @@ inputs:
     description: "Seconds between retry attempts"
     required: false
     default: "2"
-  use-cache:
-    description: "Whether to use cached Redis image (true/false)"
-    required: false
-    default: "true"
-  matrix-os:
-    description: "Matrix OS for consistent cache key generation (e.g., ubuntu-26.04)"
-    required: false
-    default: "ubuntu-26.04"
   trust-service-health:
     description: "Trust GitHub Actions service container health checks (skip redis-cli verification)"
     required: false
@@ -76,15 +68,6 @@ outputs:
   installation-method:
     description: "How redis-cli was obtained: pre-existing, installed, or unavailable"
     value: ${{ steps.redis-verification.outputs.installation-method }}
-  cache-hit:
-    description: "Whether Redis image was restored from cache (true/false)"
-    value: ${{ steps.cache-redis.outputs.cache-hit }}
-  image-size:
-    description: "Size of Redis image in MB"
-    value: ${{ steps.cache-redis.outputs.image-size }}
-  cache-operation-time:
-    description: "Time taken for cache operations in seconds"
-    value: ${{ steps.cache-redis.outputs.operation-time }}
 
 runs:
   using: "composite"
@@ -101,18 +84,6 @@ runs:
         echo "redis-version=n/a" >> $GITHUB_OUTPUT
         echo "connection-time=0" >> $GITHUB_OUTPUT
         echo "installation-method=disabled" >> $GITHUB_OUTPUT
-
-    # --------------------------------------------------------------------
-    # Cache Redis Docker image for faster startup
-    # --------------------------------------------------------------------
-    - name: 🗄️ Cache Redis Docker Image
-      if: inputs.redis-enabled == 'true' && inputs.use-cache == 'true'
-      id: cache-redis
-      uses: ./.github/actions/cache-redis-image
-      with:
-        redis-version: ${{ inputs.redis-version }}
-        runner-os: ${{ inputs.matrix-os }}
-        cache-mode: "restore"
 
     # --------------------------------------------------------------------
     # Verify Redis service and configure environment
@@ -263,29 +234,17 @@ runs:
         echo "connection-time=$CONNECTION_TIME" >> $GITHUB_OUTPUT
         echo "installation-method=$INSTALLATION_METHOD" >> $GITHUB_OUTPUT
 
-        # Final status with cache metrics
-        CACHE_HIT="${{ steps.cache-redis.outputs.cache-hit || 'false' }}"
-        CACHE_TIME="${{ steps.cache-redis.outputs.operation-time || '0' }}"
-        IMAGE_SIZE="${{ steps.cache-redis.outputs.image-size || '0' }}"
-
+        # Final status
         if [ "$REDIS_AVAILABLE" = "true" ]; then
           echo "✅ Redis service verification completed successfully"
           echo "📊 Performance Summary:"
           echo "   • Connection Time: ${CONNECTION_TIME}s"
-          echo "   • Cache Hit: $CACHE_HIT"
-          echo "   • Cache Operation Time: ${CACHE_TIME}s"
-          echo "   • Image Size: ${IMAGE_SIZE}MB"
-          if [[ "${{ inputs.trust-service-health }}" == "true" ]]; then
+          if [[ "$TRUST_SERVICE_HEALTH" == "true" ]]; then
             echo "🚀 Redis service trusted via GitHub Actions health checks - ultra-fast startup!"
-          elif [[ "$CACHE_HIT" == "true" ]]; then
-            echo "🚀 Redis image restored from cache - faster startup achieved!"
           else
-            echo "📥 Redis image pulled from Docker Hub - consider cache warming"
+            echo "🔗 Redis service verified with redis-cli PING"
           fi
         else
           echo "❌ Redis service verification failed after ${CONNECTION_TIME}s"
-          if [[ "$CACHE_HIT" == "true" ]]; then
-            echo "ℹ️ Cache was available but Redis service connection failed"
-          fi
           exit 1
         fi

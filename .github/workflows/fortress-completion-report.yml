@@ -43,6 +43,11 @@ on:
         required: false
         type: string
         default: "skipped"
+      contract-checks-result:
+        description: "Contract checks job result (skipped when no contract check is enabled)"
+        required: false
+        type: string
+        default: "skipped"
       pre-commit-result:
         description: "Pre-commit checks job result"
         required: false
@@ -368,8 +373,8 @@ jobs:
             {
               echo ""
               echo "### 💾 Cache Statistics"
-              echo "| Workflow/Job | OS | Go Version | Module Cache | Build Cache | Module Size | Build Size | Redis Cache | Redis Size |"
-              echo "|--------------|----|-----------|--------------|-----------|-----------|------------|-------------|------------|"
+              echo "| Workflow/Job | OS | Go Version | Module Cache | Build Cache | Module Size | Build Size |"
+              echo "|--------------|----|-----------|--------------|-----------|-----------|------------|"
             } >> statistics-section.md
 
             TOTAL_CACHE_HITS=0
@@ -387,21 +392,8 @@ jobs:
                 GOMOD_SIZE=$(jq -r '.cache_size_gomod' "$stats_file")
                 GOBUILD_SIZE=$(jq -r '.cache_size_gobuild' "$stats_file")
 
-                # Redis cache statistics
-                REDIS_ENABLED=$(jq -r '.redis_enabled // "false"' "$stats_file")
-                REDIS_HIT=$(jq -r '.redis_cache_hit // "false"' "$stats_file")
-                REDIS_SIZE=$(jq -r '.redis_image_size_mb // "0"' "$stats_file")
-
                 GOMOD_ICON=$([[ "$GOMOD_HIT" == "true" ]] && echo "✅ Hit" || echo "❌ Miss")
                 GOBUILD_ICON=$([[ "$GOBUILD_HIT" == "true" ]] && echo "✅ Hit" || echo "❌ Miss")
-
-                if [[ "$REDIS_ENABLED" == "true" ]]; then
-                  REDIS_ICON=$([[ "$REDIS_HIT" == "true" ]] && echo "✅ Hit" || echo "❌ Miss")
-                  REDIS_SIZE_DISPLAY="${REDIS_SIZE}MB"
-                else
-                  REDIS_ICON="➖ N/A"
-                  REDIS_SIZE_DISPLAY="➖"
-                fi
 
                 if [[ -n "$JOB_NAME" && "$JOB_NAME" != "null" ]]; then
                   WORKFLOW_JOB="${WORKFLOW}/${JOB_NAME}"
@@ -409,14 +401,12 @@ jobs:
                   WORKFLOW_JOB="${WORKFLOW}"
                 fi
 
-                echo "| $WORKFLOW_JOB | $OS | $GO_VER | $GOMOD_ICON | $GOBUILD_ICON | $GOMOD_SIZE | $GOBUILD_SIZE | $REDIS_ICON | $REDIS_SIZE_DISPLAY |" >> statistics-section.md
+                echo "| $WORKFLOW_JOB | $OS | $GO_VER | $GOMOD_ICON | $GOBUILD_ICON | $GOMOD_SIZE | $GOBUILD_SIZE |" >> statistics-section.md
 
                 [[ "$GOMOD_HIT" == "true" ]] && TOTAL_CACHE_HITS=$((TOTAL_CACHE_HITS + 1))
                 [[ "$GOBUILD_HIT" == "true" ]] && TOTAL_CACHE_HITS=$((TOTAL_CACHE_HITS + 1))
-                [[ "$REDIS_ENABLED" == "true" && "$REDIS_HIT" == "true" ]] && TOTAL_CACHE_HITS=$((TOTAL_CACHE_HITS + 1))
 
                 TOTAL_CACHE_ATTEMPTS=$((TOTAL_CACHE_ATTEMPTS + 2))
-                [[ "$REDIS_ENABLED" == "true" ]] && TOTAL_CACHE_ATTEMPTS=$((TOTAL_CACHE_ATTEMPTS + 1))
 
                 if [[ "$WORKFLOWS_WITH_CACHE" != *"$WORKFLOW"* ]]; then
                   if [[ -z "$WORKFLOWS_WITH_CACHE" ]]; then
@@ -1103,6 +1093,7 @@ jobs:
           CODE_QUALITY_RESULT: ${{ inputs.code-quality-result }}
           TEST_SUITE_RESULT: ${{ inputs.test-suite-result }}
           BENCHMARKS_RESULT: ${{ inputs.benchmarks-result }}
+          CONTRACT_CHECKS_RESULT: ${{ inputs.contract-checks-result }}
           RELEASE_RESULT: ${{ inputs.release-result }}
         run: |
           # Determine overall workflow status
@@ -1133,6 +1124,10 @@ jobs:
           if [[ "$BENCHMARKS_RESULT" != "success" && "$BENCHMARKS_RESULT" != "skipped" ]]; then
             WORKFLOW_FAILED=true
             FAILED_JOBS="$FAILED_JOBS- ❌ Benchmarks\n"
+          fi
+          if [[ "$CONTRACT_CHECKS_RESULT" != "success" && "$CONTRACT_CHECKS_RESULT" != "skipped" ]]; then
+            WORKFLOW_FAILED=true
+            FAILED_JOBS="$FAILED_JOBS- ❌ Contract Checks\n"
           fi
           if [[ "$RELEASE_RESULT" != "success" && "$RELEASE_RESULT" != "skipped" ]]; then
             WORKFLOW_FAILED=true
@@ -1170,6 +1165,10 @@ jobs:
             # Only show benchmarks if attempted
             if [[ "$BENCHMARKS_RESULT" != "skipped" ]]; then
               echo "| Benchmarks | $([ "$BENCHMARKS_RESULT" = "success" ] && echo "✅ Passed" || echo "❌ Failed") |"
+            fi
+            # Only show contract checks if attempted (opt-in)
+            if [[ "$CONTRACT_CHECKS_RESULT" != "skipped" ]]; then
+              echo "| Contract Checks | $([ "$CONTRACT_CHECKS_RESULT" = "success" ] && echo "✅ Passed" || echo "❌ Failed") |"
             fi
             # Only show release if attempted
             if [[ "$RELEASE_RESULT" != "skipped" ]]; then
@@ -1234,6 +1233,7 @@ jobs:
           IS_FORK_PR: ${{ inputs.is-fork-pr }}
           FORK_SECURITY_MODE: ${{ inputs.fork-security-mode }}
           BENCHMARKS_RESULT: ${{ inputs.benchmarks-result }}
+          CONTRACT_CHECKS_RESULT: ${{ inputs.contract-checks-result }}
           RELEASE_RESULT: ${{ inputs.release-result }}
         run: |
           # Add fork PR specific information if this is a fork PR (collapsed by default)
@@ -1246,7 +1246,7 @@ jobs:
               echo ""
               echo "**Security Mode:** \`$FORK_SECURITY_MODE\`"
               echo ""
-              echo "**Jobs That Ran:** Setup, MAGE-X Testing, Code Quality, Pre-Commit$([ "$BENCHMARKS_RESULT" != "skipped" ] && echo ", Benchmarks")"
+              echo "**Jobs That Ran:** Setup, MAGE-X Testing, Code Quality, Pre-Commit$([ "$BENCHMARKS_RESULT" != "skipped" ] && echo ", Benchmarks")$([ "$CONTRACT_CHECKS_RESULT" != "skipped" ] && echo ", Contract Checks")"
               echo ""
               echo "**Jobs Skipped (Require Secrets):** Security Scans, Test Suite with Coverage, Release"
               echo ""

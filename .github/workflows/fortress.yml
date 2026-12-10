@@ -1,7 +1,7 @@
 # ------------------------------------------------------------------------------------
 #  🏰 GoFortress - Enterprise-grade CI/CD fortress for Go applications
 #
-#  Version: 1.9.0 | Released: 2026-08-13
+#  Version: 1.10.0 | Released: 2026-12-07
 #
 #  Built Strong. Tested Harder.
 #
@@ -34,6 +34,10 @@
 #    ✅ setup, warm-cache, code-quality, pre-commit, benchmarks, status-check
 #    Note: These jobs receive github-token for private Go module authentication (GOPRIVATE).
 #    On fork PRs, private module auth is skipped but jobs still run for public dependencies.
+#
+#  FORK-SAFE (No secrets at all - opt-in, skipped unless a check is enabled):
+#    ✅ contract-checks (migration lint and apply checks, OpenAPI breaking check and lint,
+#       generated-code drift check)
 #
 #  FORK-UNSAFE (Skipped on fork PRs - require secrets):
 #    ⛔ security (OSSI_TOKEN, OSSI_USERNAME, GITLEAKS_LICENSE)
@@ -162,9 +166,6 @@ jobs:
       warm-cache-matrix: ${{ needs.setup.outputs.warm-cache-matrix }}
       go-primary-version: ${{ needs.setup.outputs.go-primary-version }}
       go-secondary-version: ${{ needs.setup.outputs.go-secondary-version }}
-      redis-enabled: ${{ needs.setup.outputs.redis-enabled }}
-      redis-version: ${{ needs.setup.outputs.redis-version }}
-      redis-cache-force-pull: ${{ needs.setup.outputs.redis-cache-force-pull }}
       go-sum-file: ${{ needs.setup.outputs.go-sum-file }}
     secrets:
       github-token: ${{ github.event.pull_request.head.repo.fork != true && (secrets.GH_PRIVATE_REPO_TOKEN || secrets.GITHUB_TOKEN) || '' }}
@@ -280,13 +281,23 @@ jobs:
       race-detection-enabled: ${{ needs.setup.outputs.race-detection-enabled }}
       test-matrix: ${{ needs.setup.outputs.test-matrix }}
       redis-enabled: ${{ needs.setup.outputs.redis-enabled }}
-      redis-version: ${{ needs.setup.outputs.redis-version }}
+      redis-image: ${{ needs.setup.outputs.redis-image }}
       redis-host: ${{ needs.setup.outputs.redis-host }}
       redis-port: ${{ needs.setup.outputs.redis-port }}
       redis-health-retries: ${{ needs.setup.outputs.redis-health-retries }}
       redis-health-interval: ${{ needs.setup.outputs.redis-health-interval }}
       redis-health-timeout: ${{ needs.setup.outputs.redis-health-timeout }}
       redis-trust-service-health: ${{ needs.setup.outputs.redis-trust-service-health }}
+      postgres-enabled: ${{ needs.setup.outputs.postgres-enabled }}
+      postgres-image: ${{ needs.setup.outputs.postgres-image }}
+      postgres-db: ${{ needs.setup.outputs.postgres-db }}
+      postgres-user: ${{ needs.setup.outputs.postgres-user }}
+      postgres-password: ${{ needs.setup.outputs.postgres-password }}
+      postgres-port: ${{ needs.setup.outputs.postgres-port }}
+      postgres-initdb-args: ${{ needs.setup.outputs.postgres-initdb-args }}
+      postgres-health-retries: ${{ needs.setup.outputs.postgres-health-retries }}
+      postgres-health-interval: ${{ needs.setup.outputs.postgres-health-interval }}
+      postgres-health-timeout: ${{ needs.setup.outputs.postgres-health-timeout }}
       go-sum-file: ${{ needs.setup.outputs.go-sum-file }}
     secrets:
       github-token: ${{ github.event.pull_request.head.repo.fork != true && (secrets.GH_PRIVATE_REPO_TOKEN || secrets.GITHUB_TOKEN) || '' }}
@@ -313,23 +324,75 @@ jobs:
       go-secondary-version: ${{ needs.setup.outputs.go-secondary-version }}
       benchmark-timeout: 30
       redis-enabled: ${{ needs.setup.outputs.redis-enabled }}
-      redis-version: ${{ needs.setup.outputs.redis-version }}
+      redis-image: ${{ needs.setup.outputs.redis-image }}
       redis-host: ${{ needs.setup.outputs.redis-host }}
       redis-port: ${{ needs.setup.outputs.redis-port }}
       redis-health-retries: ${{ needs.setup.outputs.redis-health-retries }}
       redis-health-interval: ${{ needs.setup.outputs.redis-health-interval }}
       redis-health-timeout: ${{ needs.setup.outputs.redis-health-timeout }}
       redis-trust-service-health: ${{ needs.setup.outputs.redis-trust-service-health }}
+      postgres-enabled: ${{ needs.setup.outputs.postgres-enabled }}
+      postgres-image: ${{ needs.setup.outputs.postgres-image }}
+      postgres-db: ${{ needs.setup.outputs.postgres-db }}
+      postgres-user: ${{ needs.setup.outputs.postgres-user }}
+      postgres-password: ${{ needs.setup.outputs.postgres-password }}
+      postgres-port: ${{ needs.setup.outputs.postgres-port }}
+      postgres-initdb-args: ${{ needs.setup.outputs.postgres-initdb-args }}
+      postgres-health-retries: ${{ needs.setup.outputs.postgres-health-retries }}
+      postgres-health-interval: ${{ needs.setup.outputs.postgres-health-interval }}
+      postgres-health-timeout: ${{ needs.setup.outputs.postgres-health-timeout }}
       go-sum-file: ${{ needs.setup.outputs.go-sum-file }}
     secrets:
       github-token: ${{ github.event.pull_request.head.repo.fork != true && (secrets.GH_PRIVATE_REPO_TOKEN || secrets.GITHUB_TOKEN) || '' }}
+  # ----------------------------------------------------------------------------------
+  # Contract Checks (FORK-SAFE: no secrets; opt-in, skipped unless a check is enabled)
+  #
+  # Migration lint (ENABLE_MIGRATION_LINT) and migration apply check
+  # (ENABLE_MIGRATION_APPLY_CHECK), configured in .github/env/10-migrations.env, and
+  # the OpenAPI breaking-change check (ENABLE_OPENAPI_BREAKING_CHECK) and lint
+  # (ENABLE_OPENAPI_LINT), configured in .github/env/10-openapi.env, and the
+  # generated-code drift check (ENABLE_GENERATED_CODE_CHECK), configured in
+  # .github/env/10-generate.env. With every switch off, setup reports
+  # contract-checks-enabled=false and this job is skipped, which status-check treats
+  # as passing.
+  # ----------------------------------------------------------------------------------
+  contract-checks:
+    name: 🧾 Contract Checks
+    needs: [setup, warm-cache]
+    if: |
+      !cancelled() &&
+      needs.setup.result == 'success' &&
+      (needs.warm-cache.result == 'success' || needs.warm-cache.result == 'skipped') &&
+      needs.setup.outputs.contract-checks-enabled == 'true'
+    permissions:
+      contents: read # Read repository content (full history) for the contract checks
+    uses: ./.github/workflows/fortress-contract-checks.yml
+    with:
+      env-json: ${{ needs.setup.outputs.env-json }}
+      primary-runner: ${{ needs.setup.outputs.primary-runner }}
+      go-primary-version: ${{ needs.setup.outputs.go-primary-version }}
+      go-sum-file: ${{ needs.setup.outputs.go-sum-file }}
+      migration-lint-enabled: ${{ needs.setup.outputs.migration-lint-enabled }}
+      migration-apply-enabled: ${{ needs.setup.outputs.migration-apply-enabled }}
+      openapi-breaking-enabled: ${{ needs.setup.outputs.openapi-breaking-enabled }}
+      openapi-lint-enabled: ${{ needs.setup.outputs.openapi-lint-enabled }}
+      generated-code-enabled: ${{ needs.setup.outputs.generated-code-enabled }}
+      postgres-image: ${{ needs.setup.outputs.postgres-image }}
+      postgres-db: ${{ needs.setup.outputs.postgres-db }}
+      postgres-user: ${{ needs.setup.outputs.postgres-user }}
+      postgres-password: ${{ needs.setup.outputs.postgres-password }}
+      postgres-port: ${{ needs.setup.outputs.postgres-port }}
+      postgres-initdb-args: ${{ needs.setup.outputs.postgres-initdb-args }}
+      postgres-health-retries: ${{ needs.setup.outputs.postgres-health-retries }}
+      postgres-health-interval: ${{ needs.setup.outputs.postgres-health-interval }}
+      postgres-health-timeout: ${{ needs.setup.outputs.postgres-health-timeout }}
   # ----------------------------------------------------------------------------------
   # Final Status Check
   # ----------------------------------------------------------------------------------
   status-check:
     name: 🎯 All Tests Passed
     if: ${{ always() }}
-    needs: [paths-check, setup, warm-cache, security, code-quality, pre-commit, test-suite, benchmarks]
+    needs: [paths-check, setup, warm-cache, security, code-quality, pre-commit, test-suite, benchmarks, contract-checks]
     permissions:
       contents: read # Read repository content for status checking
     # Fallback to ubuntu-26.04 when setup was skipped (e.g. docs-only PR via paths-check)
@@ -349,9 +412,11 @@ jobs:
           PRECOMMIT_RESULT: ${{ needs.pre-commit.result }}
           TESTS_RESULT: ${{ needs.test-suite.result }}
           BENCH_RESULT: ${{ needs.benchmarks.result }}
+          CONTRACT_RESULT: ${{ needs.contract-checks.result }}
           CACHE_ENABLED: ${{ needs.setup.outputs.cache-warming-enabled }}
           PRECOMMIT_ENABLED: ${{ needs.setup.outputs.pre-commit-enabled }}
           TESTS_ENABLED: ${{ needs.setup.outputs.go-tests-enabled }}
+          CONTRACT_ENABLED: ${{ needs.setup.outputs.contract-checks-enabled }}
         run: |
           {
             echo "## 🚦 Workflow Results"
@@ -416,6 +481,12 @@ jobs:
             BENCH_DISPLAY=$(get_result_display "$BENCH_RESULT")
             echo "| 🏃 Benchmarks | $BENCH_DISPLAY | Optional ⚠️ |"
 
+            # Contract Checks (opt-in; listed only when a check is enabled)
+            if [[ "$CONTRACT_ENABLED" == "true" ]]; then
+              CONTRACT_DISPLAY=$(get_result_display "$CONTRACT_RESULT")
+              echo "| 🧾 Contract Checks | $CONTRACT_DISPLAY | Required |"
+            fi
+
             echo ""
 
             # Add explanatory note if benchmarks failed
@@ -426,11 +497,13 @@ jobs:
 
       # --------------------------------------------------------------------
       # Fail the workflow *only* when a dependency actually failed/canceled
-      # - 'skipped' is OK (e.g. feature flag off)
+      # - 'skipped' is OK (e.g. feature flag off, or no contract check enabled)
       # - Benchmarks are currently optional (can fail without blocking)
       # --------------------------------------------------------------------
       - name: ❌ Fail if any required job errored
         if: ${{ always() }}
+        env:
+          CONTRACT_RESULT: ${{ needs.contract-checks.result }}
         run: |
           FAILED=false
 
@@ -478,6 +551,12 @@ jobs:
               echo "❌ Test suite failed or was cancelled" >&2
               FAILED=true
             fi
+          fi
+
+          # Contract checks are opt-in: skipped when no check is enabled, blocking when they run
+          if [[ "$CONTRACT_RESULT" == "failure" || "$CONTRACT_RESULT" == "cancelled" ]]; then
+            echo "❌ Contract checks failed or were cancelled" >&2
+            FAILED=true
           fi
 
           # Check benchmarks (currently optional - just warn if they fail)
@@ -539,7 +618,7 @@ jobs:
       always() &&
       needs.setup.result == 'success' &&
       needs.setup.outputs.completion-report-enabled == 'true'
-    needs: [setup, pre-commit, security, code-quality, test-suite, benchmarks, release, status-check]
+    needs: [setup, pre-commit, security, code-quality, test-suite, benchmarks, contract-checks, release, status-check]
     permissions:
       contents: read # Read repository content for completion report
       actions: read # Required for artifact downloads
@@ -547,6 +626,7 @@ jobs:
     with:
       benchmarks-result: ${{ needs.benchmarks.result }}
       code-quality-result: ${{ needs.code-quality.result }}
+      contract-checks-result: ${{ needs.contract-checks.result }}
       pre-commit-result: ${{ needs.pre-commit.result }}
       env-json: ${{ needs.setup.outputs.env-json }}
       primary-runner: ${{ needs.setup.outputs.primary-runner }}

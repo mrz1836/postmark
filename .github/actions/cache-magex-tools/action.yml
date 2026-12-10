@@ -1,0 +1,195 @@
+# ------------------------------------------------------------------------------------
+#  Cache MAGE-X Tools Composite Action (GoFortress)
+#
+#  Purpose: Restore and save the directories where MAGE-X keeps the pinned tools it
+#  installs for a job: prebuilt release binaries under <cache>/magex/tools and
+#  go-installed tools under <cache>/magex/gotools.
+#
+#  Restore and save are two calls of this action (mode: restore, then mode: save at
+#  the end of the job), because a composite action has no post step. That lets a job
+#  save the tools it installed even when its check failed, so the next run does not
+#  install them again. Restoring a cache that a failed run saved is safe: MAGE-X checks
+#  every cached tool before it runs it and reinstalls one that does not match. A
+#  prebuilt binary must match its pinned SHA-256; a go-installed tool must report the
+#  pinned package and version in its build info (`go version -m`), which catches a
+#  corrupted or mismatched restore but is not a signature (its integrity comes from
+#  the Go checksum database when it is installed).
+#
+#  The key covers the runner OS and architecture plus a hash of the effective pin
+#  values (the job's pin-vars plus MAGE_X_VERSION), read from the environment that
+#  parse-env set up, so 90-project.env overrides count. Changing any pin starts a
+#  fresh cache. A cache entry cannot be overwritten, so the save call is skipped after
+#  an exact key match.
+#
+#  Usage:
+#    - name: Restore MAGE-X tools
+#      id: magex-tools
+#      uses: ./.github/actions/cache-magex-tools
+#      with:
+#        cache-name: migrations-lint
+#        pin-vars: |
+#          MAGE_X_SQUAWK_VERSION
+#          MAGE_X_SQUAWK_SHA256_LINUX_AMD64
+#
+#    # ... the steps that run magex ...
+#
+#    - name: Save MAGE-X tools
+#      if: ${{ !cancelled() && steps.magex-tools.outcome == 'success' && steps.magex-tools.outputs.cache-hit != 'true' }}
+#      uses: ./.github/actions/cache-magex-tools
+#      with:
+#        mode: save
+#        key: ${{ steps.magex-tools.outputs.key }}
+#
+#  The save condition uses !cancelled() rather than always(): a cancelled or timed-out
+#  job can stop magex in the middle of an install, and an incomplete tool set saved
+#  under the exact key would be restored, never replaced, until a pin changes.
+#
+#  Maintainer: @mrz1836
+#
+# ------------------------------------------------------------------------------------
+
+name: "Cache MAGE-X Tools"
+description: "Restore or save the MAGE-X pinned-tool directories, keyed on the runner and the effective tool pins"
+
+inputs:
+  mode:
+    description: "restore (default): compute the key and restore the cache; save: save the tool directories under key"
+    required: false
+    default: "restore"
+  cache-name:
+    description: "restore mode: short name for this job's tool set, used in the cache key (lowercase letters, digits, hyphens)"
+    required: false
+    default: ""
+  pin-vars:
+    description: "restore mode: names of the environment variables that pin the job's tools, one per line or space-separated; MAGE_X_VERSION is always included"
+    required: false
+    default: ""
+  key:
+    description: "save mode: the key output of this job's restore call"
+    required: false
+    default: ""
+
+outputs:
+  cache-hit:
+    description: "restore mode: whether the tool cache was restored from an exact key match (true, else empty)"
+    value: ${{ steps.tool-cache.outputs.cache-hit }}
+  key:
+    description: "restore mode: the cache key; pass it to the save call"
+    value: ${{ steps.tool-cache-key.outputs.key }}
+
+runs:
+  using: "composite"
+  steps:
+    # --------------------------------------------------------------------
+    # Resolve the cache directories; restore mode builds the key from the
+    # effective pins, save mode checks the key and that a tool was installed
+    # --------------------------------------------------------------------
+    - name: 🔑 Resolve MAGE-X tool cache
+      id: tool-cache-key
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        CACHE_NAME: ${{ inputs.cache-name }}
+        PIN_VARS: ${{ inputs.pin-vars }}
+        SAVE_KEY: ${{ inputs.key }}
+      run: |
+        set -euo pipefail
+
+        # MAGE-X keeps its tools under os.UserCacheDir()/magex. The GoFortress jobs run
+        # bash on Linux and macOS runners only.
+        case "$RUNNER_OS" in
+          Linux) CACHE_ROOT="${XDG_CACHE_HOME:-$HOME/.cache}/magex" ;;
+          macOS) CACHE_ROOT="$HOME/Library/Caches/magex" ;;
+          *)
+            echo "::error title=Unsupported runner::No MAGE-X cache location is known for RUNNER_OS=$RUNNER_OS"
+            exit 1
+            ;;
+        esac
+
+        {
+          echo "tools-dir=$CACHE_ROOT/tools"
+          echo "gotools-dir=$CACHE_ROOT/gotools"
+        } >> "$GITHUB_OUTPUT"
+
+        case "$MODE" in
+          restore)
+            if [[ ! "$CACHE_NAME" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+              echo "::error title=Invalid cache-name::cache-name must contain only lowercase letters, digits, and hyphens (got: $CACHE_NAME)"
+              exit 1
+            fi
+
+            # Hash "NAME=value" for every pin, in a fixed order. Unset pins hash as
+            # empty, so adding one later still changes the key.
+            PINS=""
+            for name in MAGE_X_VERSION $PIN_VARS; do
+              if [[ ! "$name" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then
+                echo "::error title=Invalid pin-vars::Not an environment variable name: $name"
+                exit 1
+              fi
+              PINS+="$name=${!name-}"$'\n'
+            done
+            if command -v sha256sum >/dev/null 2>&1; then
+              PIN_HASH=$(printf '%s' "$PINS" | sha256sum | cut -c1-16)
+            else
+              PIN_HASH=$(printf '%s' "$PINS" | shasum -a 256 | cut -c1-16)
+            fi
+
+            echo "📋 Tool pins for $CACHE_NAME:"
+            printf '%s' "$PINS" | sed 's/^/   • /'
+            echo "📁 Cache directory: $CACHE_ROOT"
+            echo "key=magex-tools-$CACHE_NAME-$RUNNER_OS-$RUNNER_ARCH-$PIN_HASH" >> "$GITHUB_OUTPUT"
+            ;;
+
+          save)
+            if [[ ! "$SAVE_KEY" =~ ^magex-tools-[a-z0-9][a-z0-9-]*-(Linux|macOS)-[A-Za-z0-9]+-[0-9a-f]{16}$ ]]; then
+              echo "::error title=Invalid key::Pass the key output of this job's restore call (got: $SAVE_KEY)"
+              exit 1
+            fi
+
+            # Save only when magex installed at least one tool. A failed install can
+            # leave empty directories, and an empty entry saved under this key would be
+            # restored by every later run without ever being replaced. Names starting
+            # with "." are magex's temporary downloads and install directories.
+            FOUND=""
+            if [[ -d "$CACHE_ROOT" ]]; then
+              FOUND=$(cd "$CACHE_ROOT" && find tools gotools -type f ! -path '*/.*' -print 2>/dev/null | head -n 1 || true)
+            fi
+            if [[ -z "$FOUND" ]]; then
+              echo "ℹ️ No MAGE-X tool was installed in $CACHE_ROOT; nothing to save"
+              echo "save=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "💾 Saving $CACHE_ROOT/tools and $CACHE_ROOT/gotools as $SAVE_KEY"
+              echo "save=true" >> "$GITHUB_OUTPUT"
+            fi
+            ;;
+
+          *)
+            echo "::error title=Invalid mode::mode must be restore or save (got: $MODE)"
+            exit 1
+            ;;
+        esac
+
+    # --------------------------------------------------------------------
+    # Restore the tools (the paths must match the save call exactly)
+    # --------------------------------------------------------------------
+    - name: 💾 Restore MAGE-X tool cache
+      id: tool-cache
+      if: inputs.mode == 'restore'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.tool-cache-key.outputs.tools-dir }}
+          ${{ steps.tool-cache-key.outputs.gotools-dir }}
+        key: ${{ steps.tool-cache-key.outputs.key }}
+
+    # --------------------------------------------------------------------
+    # Save the tools the job installed
+    # --------------------------------------------------------------------
+    - name: 💾 Save MAGE-X tool cache
+      if: inputs.mode == 'save' && steps.tool-cache-key.outputs.save == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.tool-cache-key.outputs.tools-dir }}
+          ${{ steps.tool-cache-key.outputs.gotools-dir }}
+        key: ${{ inputs.key }}
