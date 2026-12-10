@@ -1,7 +1,7 @@
 # ------------------------------------------------------------------------------------
 #  Cache Warming (Reusable Workflow) (GoFortress)
 #
-#  Purpose: Warm Go module and Redis caches across multiple Go versions and operating
+#  Purpose: Warm Go module and build caches across multiple Go versions and operating
 #  systems to optimize subsequent workflow performance.
 #
 #  Maintainer: @mrz1836
@@ -29,21 +29,6 @@ on:
         description: "Secondary Go version"
         required: true
         type: string
-      redis-enabled:
-        description: "Whether Redis service is enabled"
-        required: false
-        type: string
-        default: "false"
-      redis-version:
-        description: "Redis Docker image version"
-        required: false
-        type: string
-        default: "7-alpine"
-      redis-cache-force-pull:
-        description: "Force pull Redis image instead of using cache"
-        required: false
-        type: string
-        default: "false"
       go-sum-file:
         description: "Path to go.sum file for dependency verification"
         required: true
@@ -138,8 +123,6 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/actions/warm-cache
-            .github/actions/warm-redis-cache
-            .github/actions/cache-redis-image
             .github/actions/setup-go-with-cache
             .github/actions/setup-magex
             .github/env
@@ -156,9 +139,9 @@ jobs:
         run: echo "GOWORK=off" >> $GITHUB_ENV
 
       # --------------------------------------------------------------------
-      # Warm the Go and Redis caches using local action
+      # Warm the Go caches using local action
       # --------------------------------------------------------------------
-      - name: 🔥 Warm Go and Redis Caches
+      - name: 🔥 Warm Go Caches
         uses: ./.github/actions/warm-cache
         with:
           go-version: ${{ matrix.go-version }}
@@ -168,9 +151,6 @@ jobs:
           go-primary-version: ${{ inputs.go-primary-version }}
           go-secondary-version: ${{ inputs.go-secondary-version }}
           env-json: ${{ inputs.env-json }}
-          redis-enabled: ${{ inputs.redis-enabled }}
-          redis-versions: ${{ inputs.redis-version }}
-          redis-cache-force-pull: ${{ inputs.redis-cache-force-pull }}
           go-sum-file: ${{ inputs.go-sum-file }}
           enable-multi-module: ${{ steps.extract.outputs.enable_multi_module }}
           github-token: ${{ secrets.github-token }}

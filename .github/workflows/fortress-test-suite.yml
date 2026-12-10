@@ -65,11 +65,11 @@ on:
         required: false
         type: string
         default: "false"
-      redis-version:
-        description: "Redis Docker image version"
+      redis-image:
+        description: "Redis Docker image reference, digest-pinned (required when redis-enabled is true)"
         required: false
         type: string
-        default: "7-alpine"
+        default: ""
       redis-host:
         description: "Redis host for tests"
         required: false
@@ -100,6 +100,56 @@ on:
         required: false
         type: string
         default: "true"
+      postgres-enabled:
+        description: "Whether the PostgreSQL service is enabled"
+        required: false
+        type: string
+        default: "false"
+      postgres-image:
+        description: "PostgreSQL Docker image reference (required when postgres-enabled is true)"
+        required: false
+        type: string
+        default: ""
+      postgres-db:
+        description: "PostgreSQL database created at container startup"
+        required: false
+        type: string
+        default: "test"
+      postgres-user:
+        description: "PostgreSQL superuser created at container startup"
+        required: false
+        type: string
+        default: "test"
+      postgres-password:
+        description: "PostgreSQL test password (fixed CI test credential, not a secret)"
+        required: false
+        type: string
+        default: "test"
+      postgres-port:
+        description: "Host port mapped to the PostgreSQL container's 5432"
+        required: false
+        type: string
+        default: "5432"
+      postgres-initdb-args:
+        description: "Extra initdb arguments (POSTGRES_INITDB_ARGS)"
+        required: false
+        type: string
+        default: ""
+      postgres-health-retries:
+        description: "PostgreSQL health check retry count"
+        required: false
+        type: string
+        default: "10"
+      postgres-health-interval:
+        description: "PostgreSQL health check interval as a Docker duration (e.g. 2s, 500ms)"
+        required: false
+        type: string
+        default: "2s"
+      postgres-health-timeout:
+        description: "PostgreSQL health check timeout as a Docker duration (e.g. 5s)"
+        required: false
+        type: string
+        default: "5s"
       go-sum-file:
         description: "Path to go.sum file for dependency verification"
         required: true
@@ -134,13 +184,23 @@ jobs:
       code-coverage-enabled: ${{ inputs.code-coverage-enabled }}
       race-detection-enabled: ${{ inputs.race-detection-enabled }}
       redis-enabled: ${{ inputs.redis-enabled }}
-      redis-version: ${{ inputs.redis-version }}
+      redis-image: ${{ inputs.redis-image }}
       redis-host: ${{ inputs.redis-host }}
       redis-port: ${{ inputs.redis-port }}
       redis-health-retries: ${{ inputs.redis-health-retries }}
       redis-health-interval: ${{ inputs.redis-health-interval }}
       redis-health-timeout: ${{ inputs.redis-health-timeout }}
       redis-trust-service-health: ${{ inputs.redis-trust-service-health }}
+      postgres-enabled: ${{ inputs.postgres-enabled }}
+      postgres-image: ${{ inputs.postgres-image }}
+      postgres-db: ${{ inputs.postgres-db }}
+      postgres-user: ${{ inputs.postgres-user }}
+      postgres-password: ${{ inputs.postgres-password }}
+      postgres-port: ${{ inputs.postgres-port }}
+      postgres-initdb-args: ${{ inputs.postgres-initdb-args }}
+      postgres-health-retries: ${{ inputs.postgres-health-retries }}
+      postgres-health-interval: ${{ inputs.postgres-health-interval }}
+      postgres-health-timeout: ${{ inputs.postgres-health-timeout }}
       go-sum-file: ${{ inputs.go-sum-file }}
     secrets:
       github-token: ${{ secrets.github-token }}

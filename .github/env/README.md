@@ -13,14 +13,21 @@ Configuration is split into domain-specific files loaded in numeric order. Later
 │
 ├── 00-core.env           # Go versions, runners, feature flags, timeouts
 ├── 10-coverage.env       # go-coverage settings
+├── 10-generate.env       # Generated-code drift check (opt-in)
 ├── 10-mage-x.env         # MAGE-X build system configuration
+├── 10-migrations.env     # Migration lint (squawk) and apply checks (opt-in)
+├── 10-openapi.env        # OpenAPI breaking check (oasdiff) and lint (vacuum) (opt-in)
 ├── 10-pre-commit.env     # go-pre-commit settings
 ├── 10-security.env       # Gitleaks, Nancy, Govulncheck
+├── 20-guardian.env       # Guardian CI testing framework (act, actionlint, scenarios)
+├── 20-postgres.env       # PostgreSQL service configuration (opt-in)
 ├── 20-redis.env          # Redis service configuration
 ├── 20-workflows.env      # Stale, labels, dependabot, PR management
 ├── 90-project.env        # Project-specific overrides (not synced)
 └── 99-local.env          # Local development (gitignored)
 ```
+
+The opt-in PostgreSQL service and contract checks (`20-postgres.env`, `10-migrations.env`, `10-openapi.env`, `10-generate.env`) are described in the [Database and Contract Checks guide](../docs/database-checks.md).
 
 <br>
 
@@ -29,8 +36,8 @@ Configuration is split into domain-specific files loaded in numeric order. Later
 | Prefix | Purpose | Examples |
 |--------|---------|----------|
 | `00-` | Core / foundation | Go versions, runners, feature flags |
-| `10-` | Tool configuration | mage-x, coverage, pre-commit, security |
-| `20-` | Services & workflows | Redis, workflow automation |
+| `10-` | Tool configuration | mage-x, coverage, migrations, openapi, pre-commit, security |
+| `20-` | Services & workflows | Guardian, Redis, PostgreSQL, workflow automation |
 | `90-` | Project overrides | Project-specific settings (not synced) |
 | `99-` | Local development | Machine-specific (gitignored) |
 
@@ -133,6 +140,8 @@ MAGE_X_VERBOSE=true
 - In CI (`CI=true`), the loader skips `99-local.env`
 - Variables are exported so downstream workflow steps can access them
 - The composite action converts exported vars to JSON for workflow compatibility
+- MAGE-X (`magex`) loads the same files at startup, locally and in CI, and their values replace the shell environment: use `99-local.env`, or `MAGE_X_ENV_PRESERVE=NAME`, to override a value for `magex`
+- The files are sourced by bash: quote values that contain spaces, and use single quotes for a value with a `$NAME` or `${NAME}` reference that a command resolves when it runs
 
 <br>
 

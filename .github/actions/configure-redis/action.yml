@@ -7,8 +7,11 @@
 #
 #  Features:
 #    - Parse Redis settings from environment JSON
-#    - Auto-detect Redis usage in Go codebase (when mode=auto)
+#    - Auto-detect Redis clients in go.mod requirements (when mode=auto)
 #    - Validate configuration values and provide defaults
+#    - Resolve the service image from REDIS_IMAGE (digest-pinned in 20-redis.env), or
+#      from the deprecated REDIS_VERSION when REDIS_IMAGE is empty; validate it like
+#      configure-postgres validates its image, and warn when it has no @sha256: digest
 #    - Support for always/never/auto modes
 #    - Comprehensive logging and status reporting
 #
@@ -33,8 +36,11 @@ outputs:
   redis-enabled:
     description: "Final Redis enabled state (true/false)"
     value: ${{ steps.redis-config.outputs.redis-enabled }}
+  redis-image:
+    description: "Redis Docker image reference for the service container (validated; digest-pinned by default)"
+    value: ${{ steps.redis-config.outputs.redis-image }}
   redis-version:
-    description: "Redis Docker image version"
+    description: "Tag of redis-image, for logs and summaries (the short digest for a digest-only reference, latest for one with neither)"
     value: ${{ steps.redis-config.outputs.redis-version }}
   redis-host:
     description: "Redis host for connections"
@@ -43,7 +49,7 @@ outputs:
     description: "Redis port for connections"
     value: ${{ steps.redis-config.outputs.redis-port }}
   auto-detected:
-    description: "Whether Redis was auto-detected in codebase (true/false)"
+    description: "Whether a Redis client was auto-detected in a go.mod require entry (true/false)"
     value: ${{ steps.redis-config.outputs.auto-detected }}
   detection-method:
     description: "How Redis enablement was determined: config, auto-detected, forced"
@@ -57,9 +63,6 @@ outputs:
   redis-health-timeout:
     description: "Redis health check timeout in seconds"
     value: ${{ steps.redis-config.outputs.redis-health-timeout }}
-  redis-cache-force-pull:
-    description: "Whether to force pull Redis images even when cached (true/false)"
-    value: ${{ steps.redis-config.outputs.redis-cache-force-pull }}
   redis-trust-service-health:
     description: "Trust GitHub Actions service container health checks (skip redis-cli verification)"
     value: ${{ steps.redis-config.outputs.redis-trust-service-health }}
@@ -92,30 +95,56 @@ runs:
           exit 1
         fi
 
+        # Image defaults mirror .github/env/20-redis.env (keep the image pin identical to
+        # REDIS_IMAGE there; go-broadcast updates both copies together), so env files that
+        # set neither REDIS_IMAGE nor REDIS_VERSION still get a pinned image.
+        DEFAULT_REDIS_IMAGE="redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
+        # The deprecated REDIS_VERSION that 20-redis.env ships: any other value is an override
+        DEFAULT_REDIS_VERSION="7-alpine"
+        # Longest image reference accepted (the same limit configure-postgres applies)
+        MAX_IMAGE_LENGTH=512
+
         # Extract Redis settings from environment with defaults
         REDIS_ENABLED=$(echo "$ENV_JSON" | jq -r '.ENABLE_REDIS_SERVICE // "false"')
         REDIS_MODE=$(echo "$ENV_JSON" | jq -r '.REDIS_SERVICE_MODE // "auto"')
-        REDIS_VERSION=$(echo "$ENV_JSON" | jq -r '.REDIS_VERSION // "7-alpine"')
+        REDIS_IMAGE=$(echo "$ENV_JSON" | jq -r '.REDIS_IMAGE // ""')
+        REDIS_VERSION=$(echo "$ENV_JSON" | jq -r '.REDIS_VERSION // ""')
         REDIS_HOST=$(echo "$ENV_JSON" | jq -r '.REDIS_HOST // "localhost"')
         REDIS_PORT=$(echo "$ENV_JSON" | jq -r '.REDIS_PORT // "6379"')
         REDIS_HEALTH_RETRIES=$(echo "$ENV_JSON" | jq -r '.REDIS_HEALTH_CHECK_RETRIES // "10"')
         REDIS_HEALTH_INTERVAL=$(echo "$ENV_JSON" | jq -r '.REDIS_HEALTH_CHECK_INTERVAL // "10"')
         REDIS_HEALTH_TIMEOUT=$(echo "$ENV_JSON" | jq -r '.REDIS_HEALTH_CHECK_TIMEOUT // "5"')
-        REDIS_CACHE_FORCE_PULL=$(echo "$ENV_JSON" | jq -r '.REDIS_CACHE_FORCE_PULL // "false"')
         REDIS_TRUST_SERVICE_HEALTH=$(echo "$ENV_JSON" | jq -r '.REDIS_TRUST_SERVICE_HEALTH // "true"')
+
+        # The image settings are logged only when printable: an embedded newline could
+        # forge workflow commands. Validation below rejects such a value.
+        printable() {
+          if [[ "$1" =~ [[:cntrl:]] ]]; then
+            printf '%s' "<contains control characters>"
+          else
+            printf '%s' "${1:-<empty>}"
+          fi
+        }
 
         echo "📋 Initial Redis Configuration:"
         echo "   • ENABLE_REDIS_SERVICE: $REDIS_ENABLED"
         echo "   • REDIS_SERVICE_MODE: $REDIS_MODE"
-        echo "   • REDIS_VERSION: $REDIS_VERSION"
+        echo "   • REDIS_IMAGE: $(printable "$REDIS_IMAGE")"
+        echo "   • REDIS_VERSION (deprecated): $(printable "$REDIS_VERSION")"
         echo "   • REDIS_HOST: $REDIS_HOST"
         echo "   • REDIS_PORT: $REDIS_PORT"
         echo "   • REDIS_HEALTH_CHECK_RETRIES: $REDIS_HEALTH_RETRIES"
         echo "   • REDIS_HEALTH_CHECK_INTERVAL: $REDIS_HEALTH_INTERVAL"
         echo "   • REDIS_HEALTH_CHECK_TIMEOUT: $REDIS_HEALTH_TIMEOUT"
-        echo "   • REDIS_CACHE_FORCE_PULL: $REDIS_CACHE_FORCE_PULL"
         echo "   • REDIS_TRUST_SERVICE_HEALTH: $REDIS_TRUST_SERVICE_HEALTH"
         echo ""
+
+        # REDIS_CACHE_FORCE_PULL is deprecated and ignored. It controlled a step-level
+        # Redis image cache that could never take effect: the runner pulls service
+        # container images before any step runs. Tell projects that still set it.
+        if [[ "$(echo "$ENV_JSON" | jq -r '.REDIS_CACHE_FORCE_PULL // "false"')" == "true" ]]; then
+          echo "::notice title=Deprecated setting::REDIS_CACHE_FORCE_PULL is deprecated and has no effect: the Redis image cache it controlled was removed because service containers are pulled before any step runs. Remove it from your .github/env files."
+        fi
 
         # Initialize detection tracking
         AUTO_DETECTED="false"
@@ -123,32 +152,66 @@ runs:
 
         # Process Redis mode logic
         if [[ "$REDIS_MODE" == "auto" ]]; then
-          echo "🔍 Auto-detecting Redis usage in codebase..."
+          echo "🔍 Auto-detecting Redis clients in go.mod requirements..."
 
-          # Check for Redis imports in Go files
-          REDIS_PATTERNS=(
-            "github.com/redis"
-            "github.com/go-redis"
-            "github.com/garyburd/redigo"
-            "github.com/gomodule/redigo"
-          )
+          # Detection reads go.mod files, not Go sources: this action runs in
+          # fortress-setup-config.yml, whose sparse checkout includes every go.mod
+          # (root and nested modules) but not the project's Go source tree.
+          # Skipped: vendored code (vendor/, third_party/) and Guardian fixtures
+          # (.github/ci-tester/fixtures/), which are not the project's own modules.
+          # Indirect requirements count too: a Redis-backed wrapper library leaves
+          # the client marked "// indirect" while its tests still need a server.
+
+          # Known Redis clients: every module under the redis and go-redis GitHub
+          # orgs (go-redis, rueidis, ...) plus both redigo module paths.
+          REDIS_MODULE_REGEX='^github\.com/(redis|go-redis)/|^github\.com/(garyburd|gomodule)/redigo(/|$)'
+
+          # Prints "<module>\t<version>\t<note>" for each require entry, handling both
+          # `require path v1.2.3` and `require ( ... )` blocks. Comments are dropped;
+          # an "// indirect" marker is kept as the note so the log shows it.
+          GOMOD_REQUIRES_AWK='
+            {
+              line = $0
+              sub(/\r$/, "", line)
+              note = (line ~ /\/\/[[:space:]]*indirect/) ? " (indirect)" : ""
+              sub(/\/\/.*/, "", line)
+              n = split(line, f)
+              if (n == 0) next
+              if (in_block) {
+                if (f[1] == ")") { in_block = 0; next }
+                mod = f[1]; ver = f[2]
+              } else if (f[1] == "require(" || (f[1] == "require" && f[2] == "(")) {
+                in_block = 1; next
+              } else if (f[1] == "require") {
+                mod = f[2]; ver = f[3]
+              } else {
+                next
+              }
+              gsub(/"/, "", mod)
+              printf "%s\t%s\t%s\n", mod, ver, note
+            }'
 
           REDIS_DETECTED="false"
-          for pattern in "${REDIS_PATTERNS[@]}"; do
-            if find . -name "*.go" -not -path "./vendor/*" -not -path "./third_party/*" -exec grep -l "$pattern" {} + 2>/dev/null | head -1 | grep -q .; then
-              echo "   ✅ Found Redis usage: $pattern"
-              REDIS_DETECTED="true"
-              break
-            fi
-          done
+          GOMOD_COUNT=0
+          while IFS= read -r gomod; do
+            GOMOD_COUNT=$((GOMOD_COUNT + 1))
+            while IFS=$'\t' read -r module version note; do
+              if [[ "$module" =~ $REDIS_MODULE_REGEX ]]; then
+                echo "   ✅ Found Redis client in ${gomod#./}: require $module $version$note"
+                REDIS_DETECTED="true"
+              fi
+            done < <(awk "$GOMOD_REQUIRES_AWK" "$gomod")
+          done < <(find . \( -type d \( -name .git -o -name vendor -o -name third_party \) -o -path ./.github/ci-tester/fixtures \) -prune \
+                     -o -type f -name go.mod -print | LC_ALL=C sort)
+          echo "   • Scanned $GOMOD_COUNT go.mod file(s)"
 
           if [[ "$REDIS_DETECTED" == "true" ]]; then
-            echo "✅ Redis usage detected in Go files - enabling Redis service"
+            echo "✅ Redis client found in go.mod - enabling Redis service"
             REDIS_ENABLED="true"
             AUTO_DETECTED="true"
             DETECTION_METHOD="auto-detected"
           else
-            echo "ℹ️ No Redis usage detected in codebase - Redis service remains $REDIS_ENABLED"
+            echo "ℹ️ No Redis client found in go.mod requirements - Redis service remains $REDIS_ENABLED"
             DETECTION_METHOD="auto-not-found"
           fi
 
@@ -181,15 +244,71 @@ runs:
           exit 1
         fi
 
-        # Validate Redis version format (basic check)
-        if [[ -z "$REDIS_VERSION" ]]; then
-          echo "❌ ERROR: Redis version cannot be empty" >&2
-          exit 1
+        # --------------------------------------------------------------------
+        # Resolve and validate the Redis image
+        # --------------------------------------------------------------------
+        # REDIS_IMAGE wins. When it is empty, the deprecated REDIS_VERSION falls back to the
+        # floating redis:<REDIS_VERSION> tag; with neither set, the pinned default applies.
+        if [[ -n "$REDIS_IMAGE" ]]; then
+          IMAGE_SETTING="REDIS_IMAGE"
+          if [[ -n "$REDIS_VERSION" && "$REDIS_VERSION" != "$DEFAULT_REDIS_VERSION" ]]; then
+            echo "::warning title=REDIS_VERSION ignored::REDIS_VERSION ($(printable "$REDIS_VERSION")) is deprecated and ignored because REDIS_IMAGE is set. To run another Redis image, set REDIS_IMAGE in 90-project.env to a digest-pinned reference (redis:<tag>@sha256:<digest>) and remove REDIS_VERSION."
+          fi
+        elif [[ -n "$REDIS_VERSION" ]]; then
+          IMAGE_SETTING="REDIS_VERSION"
+          REDIS_IMAGE="redis:$REDIS_VERSION"
+        else
+          IMAGE_SETTING="default"
+          REDIS_IMAGE="$DEFAULT_REDIS_IMAGE"
+        fi
+
+        # invalid_image MESSAGE: fail when a job starts the Redis service; otherwise warn and
+        # use the default image, so the redis-image output is always a valid reference.
+        invalid_image() {
+          if [[ "$REDIS_ENABLED" == "true" ]]; then
+            echo "❌ ERROR: $1" >&2
+            exit 1
+          fi
+          echo "::warning title=Invalid Redis setting (unused)::$1. The Redis service is off, so GoFortress uses the default image instead; fix the setting before turning it on."
+          IMAGE_SETTING="default"
+          REDIS_IMAGE="$DEFAULT_REDIS_IMAGE"
+        }
+
+        # Image reference: [registry[:port]/]name[/name...][:tag][@sha256:<64 hex>], as
+        # configure-postgres accepts it. Control characters are checked first, without
+        # echoing the value: an embedded newline could forge outputs or workflow commands.
+        IMAGE_REGEX='^([A-Za-z0-9.-]+(:[0-9]+)?/)?[a-z0-9]+([._-]+[a-z0-9]+)*(/[a-z0-9]+([._-]+[a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(@sha256:[a-f0-9]{64})?$'
+        if [[ "$REDIS_IMAGE" =~ [[:cntrl:]] ]]; then
+          invalid_image "$IMAGE_SETTING must not contain control characters (newlines, tabs, ...)"
+        elif (( ${#REDIS_IMAGE} > MAX_IMAGE_LENGTH )) || [[ ! "$REDIS_IMAGE" =~ $IMAGE_REGEX ]]; then
+          invalid_image "Invalid Redis image from $IMAGE_SETTING: $REDIS_IMAGE (expected an image reference such as redis:<tag>@sha256:<digest>)"
+        fi
+
+        if [[ "$REDIS_IMAGE" != *@sha256:* ]]; then
+          if [[ "$IMAGE_SETTING" == "REDIS_VERSION" ]]; then
+            echo "::warning title=Unpinned Redis image::REDIS_IMAGE is empty, so the Redis image comes from the deprecated REDIS_VERSION: $REDIS_IMAGE has no @sha256: digest and can change between runs. Set REDIS_IMAGE to a digest-pinned reference, for example $DEFAULT_REDIS_IMAGE."
+          else
+            echo "::warning title=Unpinned Redis image::REDIS_IMAGE ($REDIS_IMAGE) has no @sha256: digest, so the image can change between runs. Pin it, for example $DEFAULT_REDIS_IMAGE."
+          fi
+        fi
+
+        # The image tag (redis-version output), for logs and summaries. A ":" before the last
+        # "/" belongs to a registry port, not a tag.
+        IMAGE_NAME="${REDIS_IMAGE%%@*}"
+        IMAGE_LAST_PART="${IMAGE_NAME##*/}"
+        if [[ "$IMAGE_LAST_PART" == *:* ]]; then
+          REDIS_IMAGE_TAG="${IMAGE_LAST_PART#*:}"
+        elif [[ "$REDIS_IMAGE" == *@sha256:* ]]; then
+          REDIS_IMAGE_DIGEST="${REDIS_IMAGE#*@}"
+          REDIS_IMAGE_TAG="${REDIS_IMAGE_DIGEST:0:19}"
+        else
+          REDIS_IMAGE_TAG="latest"
         fi
 
         # Set outputs
         echo "redis-enabled=$REDIS_ENABLED" >> $GITHUB_OUTPUT
-        echo "redis-version=$REDIS_VERSION" >> $GITHUB_OUTPUT
+        echo "redis-image=$REDIS_IMAGE" >> $GITHUB_OUTPUT
+        echo "redis-version=$REDIS_IMAGE_TAG" >> $GITHUB_OUTPUT
         echo "redis-host=$REDIS_HOST" >> $GITHUB_OUTPUT
         echo "redis-port=$REDIS_PORT" >> $GITHUB_OUTPUT
         echo "auto-detected=$AUTO_DETECTED" >> $GITHUB_OUTPUT
@@ -197,7 +316,6 @@ runs:
         echo "redis-health-retries=$REDIS_HEALTH_RETRIES" >> $GITHUB_OUTPUT
         echo "redis-health-interval=$REDIS_HEALTH_INTERVAL" >> $GITHUB_OUTPUT
         echo "redis-health-timeout=$REDIS_HEALTH_TIMEOUT" >> $GITHUB_OUTPUT
-        echo "redis-cache-force-pull=$REDIS_CACHE_FORCE_PULL" >> $GITHUB_OUTPUT
         echo "redis-trust-service-health=$REDIS_TRUST_SERVICE_HEALTH" >> $GITHUB_OUTPUT
         echo "redis-service-mode=$REDIS_MODE" >> $GITHUB_OUTPUT
 
@@ -209,13 +327,13 @@ runs:
           echo "   • Service Mode: $REDIS_MODE"
           echo "   • Detection Method: $DETECTION_METHOD"
           echo "   • Auto-detected: $AUTO_DETECTED"
-          echo "   • Version: $REDIS_VERSION"
+          echo "   • Image: $REDIS_IMAGE (from $IMAGE_SETTING)"
+          echo "   • Version: $REDIS_IMAGE_TAG"
           echo "   • Host: $REDIS_HOST"
           echo "   • Port: $REDIS_PORT"
           echo "   • Health Check Retries: $REDIS_HEALTH_RETRIES"
           echo "   • Health Check Interval: ${REDIS_HEALTH_INTERVAL}s"
           echo "   • Health Check Timeout: ${REDIS_HEALTH_TIMEOUT}s"
-          echo "   • Cache Force Pull: $REDIS_CACHE_FORCE_PULL"
           echo "   • Trust Service Health: $REDIS_TRUST_SERVICE_HEALTH"
         else
           echo "❌ Redis service disabled:"

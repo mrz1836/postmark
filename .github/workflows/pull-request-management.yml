@@ -558,6 +558,12 @@ jobs:
       # Delete the merged branch (same-repo only — branches in forks can't
       # be deleted from the base repo, hence this step is absent from the
       # fork job below).
+      #
+      # Stacked pull requests: GitHub closes every open pull request whose
+      # base branch is deleted through the API (it only retargets them when
+      # it deletes the branch itself). Open pull requests based on the
+      # merged branch are therefore moved onto the merged pull request's
+      # base first, and the branch is kept if any of them can't be moved.
       # --------------------------------------------------------------------
       - name: 🌿 Delete branch
         id: delete-branch
@@ -587,6 +593,39 @@ jobs:
             console.log(`🔒 Protected branches: ${protectedBranches.join(', ')}`);
 
             if (!protectedBranches.includes(branch)) {
+              const newBase = context.payload.pull_request.base.ref;
+              const dependents = await github.paginate(github.rest.pulls.list, {
+                owner,
+                repo,
+                state: 'open',
+                base: branch,
+                per_page: 100,
+              });
+
+              const notMoved = [];
+              for (const dependent of dependents) {
+                try {
+                  await github.rest.pulls.update({
+                    owner,
+                    repo,
+                    pull_number: dependent.number,
+                    base: newBase,
+                  });
+                  console.log(`↪️ Retargeted #${dependent.number} from ${branch} to ${newBase}`);
+                } catch (error) {
+                  notMoved.push(dependent.number);
+                  console.error(`❌ Failed to retarget #${dependent.number}: ${error.message}`);
+                }
+              }
+              core.setOutput('prs-retargeted', String(dependents.length - notMoved.length));
+
+              if (notMoved.length > 0) {
+                const list = notMoved.map(n => `#${n}`).join(', ');
+                core.warning(`Kept branch ${branch}: open pull requests still target it (${list})`);
+                core.setOutput('branch-deleted', 'kept');
+                return;
+              }
+
               try {
                 await github.rest.git.deleteRef({
                   owner,
@@ -634,6 +673,7 @@ jobs:
           CACHES_CLEANED: ${{ steps.clean-cache.outputs.caches-cleaned }}
           DELETE_OUTCOME: ${{ steps.delete-branch.outcome }}
           BRANCH_DELETED: ${{ steps.delete-branch.outputs.branch-deleted }}
+          PRS_RETARGETED: ${{ steps.delete-branch.outputs.prs-retargeted }}
         run: |
           echo "📊 Generating workflow summary..."
 
@@ -704,9 +744,14 @@ jobs:
             fi
 
             if [ "$PR_MERGED" = "true" ]; then
+              if [ -n "$PRS_RETARGETED" ] && [ "$PRS_RETARGETED" != "0" ]; then
+                echo "| ↪️ Stacked PRs | ${PRS_RETARGETED} retargeted to the merged PR's base |" >> "$GITHUB_STEP_SUMMARY"
+              fi
               if [ "$DELETE_OUTCOME" = "success" ]; then
                 if [ "$BRANCH_DELETED" = "true" ]; then
                   echo "| 🌿 Branch Deletion | Deleted |" >> "$GITHUB_STEP_SUMMARY"
+                elif [ "$BRANCH_DELETED" = "kept" ]; then
+                  echo "| 🌿 Branch Deletion | Kept (open pull requests still target it) |" >> "$GITHUB_STEP_SUMMARY"
                 elif [ "$BRANCH_DELETED" = "skip" ]; then
                   echo "| 🌿 Branch Deletion | Skipped (protected) |" >> "$GITHUB_STEP_SUMMARY"
                 else

@@ -43,11 +43,11 @@ on:
         required: false
         type: string
         default: "false"
-      redis-version:
-        description: "Redis Docker image version"
+      redis-image:
+        description: "Redis Docker image reference, digest-pinned (required when redis-enabled is true)"
         required: false
         type: string
-        default: "7-alpine"
+        default: ""
       redis-host:
         description: "Redis host for benchmarks"
         required: false
@@ -78,6 +78,56 @@ on:
         required: false
         type: string
         default: "true"
+      postgres-enabled:
+        description: "Whether the PostgreSQL service is enabled"
+        required: false
+        type: string
+        default: "false"
+      postgres-image:
+        description: "PostgreSQL Docker image reference (required when postgres-enabled is true)"
+        required: false
+        type: string
+        default: ""
+      postgres-db:
+        description: "PostgreSQL database created at container startup"
+        required: false
+        type: string
+        default: "test"
+      postgres-user:
+        description: "PostgreSQL superuser created at container startup"
+        required: false
+        type: string
+        default: "test"
+      postgres-password:
+        description: "PostgreSQL test password (fixed CI test credential, not a secret)"
+        required: false
+        type: string
+        default: "test"
+      postgres-port:
+        description: "Host port mapped to the PostgreSQL container's 5432"
+        required: false
+        type: string
+        default: "5432"
+      postgres-initdb-args:
+        description: "Extra initdb arguments (POSTGRES_INITDB_ARGS)"
+        required: false
+        type: string
+        default: ""
+      postgres-health-retries:
+        description: "PostgreSQL health check retry count"
+        required: false
+        type: string
+        default: "10"
+      postgres-health-interval:
+        description: "PostgreSQL health check interval as a Docker duration (e.g. 2s, 500ms)"
+        required: false
+        type: string
+        default: "2s"
+      postgres-health-timeout:
+        description: "PostgreSQL health check timeout as a Docker duration (e.g. 5s)"
+        required: false
+        type: string
+        default: "5s"
       go-sum-file:
         description: "Path to go.sum file for dependency verification"
         required: true
@@ -104,16 +154,30 @@ jobs:
       matrix: ${{ fromJSON(inputs.benchmark-matrix) }}
     runs-on: ${{ matrix.os }}
 
-    # Redis service container (conditionally enabled)
-    # The busybox placeholder (used when Redis is disabled) is digest-pinned to remove the
-    # floating ":latest" tag. The redis image intentionally follows inputs.redis-version, so
-    # it is tag-based by design (digest-pinning would defeat that configurability).
+    # Redis service container (conditionally enabled); mirrors fortress-test-matrix.yml:
+    # the digest-pinned REDIS_IMAGE when enabled, the busybox placeholder (pinned by tag
+    # and digest, the same reference in every workflow) when disabled.
     services:
       redis:
-        image: ${{ inputs.redis-enabled == 'true' && format('redis:{0}', inputs.redis-version) || 'busybox@sha256:dc2d74b28e4cf8984fa52af1f39bc7c3d9c73760b41a74d629f5d11b1ab28616' }}
+        image: ${{ inputs.redis-enabled == 'true' && inputs.redis-image || 'busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4' }}
         options: ${{ inputs.redis-enabled == 'true' && format('--health-cmd "redis-cli ping" --health-interval {0}s --health-timeout {1}s --health-retries {2}', inputs.redis-health-interval, inputs.redis-health-timeout, inputs.redis-health-retries) || '--entrypoint sh' }}
         ports:
           - ${{ inputs.redis-enabled == 'true' && format('{0}:{0}', inputs.redis-port) || '9999:9999' }}
+
+      # PostgreSQL service container (opt-in via ENABLE_POSTGRES_SERVICE); mirrors
+      # fortress-test-matrix.yml, which documents the options and placeholder in full.
+      # Disabled: idle busybox placeholder whose container-port-only mapping lets Docker
+      # pick a free host port, so it cannot collide with Redis's 9999:9999 placeholder.
+      postgres:
+        image: ${{ inputs.postgres-enabled == 'true' && inputs.postgres-image || 'busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4' }}
+        env:
+          POSTGRES_DB: ${{ inputs.postgres-db }}
+          POSTGRES_USER: ${{ inputs.postgres-user }}
+          POSTGRES_PASSWORD: ${{ inputs.postgres-password }}
+          POSTGRES_INITDB_ARGS: ${{ inputs.postgres-initdb-args }}
+        options: ${{ inputs.postgres-enabled == 'true' && format('--health-cmd "pg_isready -h 127.0.0.1 -U ''{0}'' -d ''{1}''" --health-interval {2} --health-timeout {3} --health-retries {4} --tmpfs /var/lib/postgresql', inputs.postgres-user, inputs.postgres-db, inputs.postgres-health-interval, inputs.postgres-health-timeout, inputs.postgres-health-retries) || '--entrypoint sh' }}
+        ports:
+          - ${{ inputs.postgres-enabled == 'true' && format('{0}:5432', inputs.postgres-port) || '5432' }}
 
     steps:
       # --------------------------------------------------------------------
@@ -209,18 +273,27 @@ jobs:
           use-local: ${{ env.MAGE_X_USE_LOCAL }}
 
       # --------------------------------------------------------------------
-      # Setup Redis service using composite action with caching
+      # Verify the Redis service container and export its connection settings
       # --------------------------------------------------------------------
       - name: 🗄️ Setup Redis Service
         id: setup-redis
         uses: ./.github/actions/setup-redis-service
         with:
           redis-enabled: ${{ inputs.redis-enabled }}
-          redis-version: ${{ inputs.redis-version }}
           redis-host: ${{ inputs.redis-host }}
           redis-port: ${{ inputs.redis-port }}
-          use-cache: "true"
           trust-service-health: ${{ inputs.redis-trust-service-health }}
+
+      # --------------------------------------------------------------------
+      # Prepare the PostgreSQL service and export its connection URL
+      # (see the matching step in fortress-test-matrix.yml)
+      # --------------------------------------------------------------------
+      - name: 🐘 Setup PostgreSQL Service
+        if: inputs.postgres-enabled == 'true' && runner.os == 'Linux'
+        env:
+          MAGE_X_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          MAGE_X_ENV_PRESERVE: MAGE_X_POSTGRES_CONTAINER
+        run: magex postgres:setup
 
       # --------------------------------------------------------------------
       # Start benchmark timer
@@ -414,10 +487,6 @@ jobs:
           cache-prefix: cache-stats
           gomod-cache-hit: ${{ steps.setup-go-bench.outputs.module-cache-hit }}
           gobuild-cache-hit: ${{ steps.setup-go-bench.outputs.build-cache-hit }}
-          redis-enabled: ${{ inputs.redis-enabled }}
-          redis-cache-hit: ${{ steps.setup-redis.outputs.cache-hit }}
-          redis-image-size: ${{ steps.setup-redis.outputs.image-size }}
-          redis-operation-time: ${{ steps.setup-redis.outputs.cache-operation-time }}
 
       # --------------------------------------------------------------------
       # Upload performance cache statistics

@@ -7,10 +7,10 @@
 #  This workflow handles:
 #    - Linux test execution (any Linux runner; ubuntu-* by default). Windows and
 #      macOS are NOT supported: every step here is bash-only AND the test-go job
-#      declares a Linux service container, which only runs on Linux runners. The
-#      preflight rejects non-Linux (windows*/macos*) runners. Do not add
-#      windows/macos runners without restructuring the job (separate no-services
-#      job) and adding shells.
+#      declares Linux service containers (redis and postgres), which only run on
+#      Linux runners. The preflight rejects non-Linux (windows*/macos*) runners. Do
+#      not add windows/macos runners without restructuring the job (separate
+#      no-services job) and adding shells.
 #    - Multiple Go version testing (primary, secondary)
 #    - Race detection and code coverage
 #    - Native CI mode for GitHub annotations and JSONL output
@@ -63,11 +63,11 @@ on:
         required: false
         type: string
         default: "false"
-      redis-version:
-        description: "Redis Docker image version"
+      redis-image:
+        description: "Redis Docker image reference, digest-pinned (required when redis-enabled is true)"
         required: false
         type: string
-        default: "7-alpine"
+        default: ""
       redis-host:
         description: "Redis host for tests"
         required: false
@@ -98,6 +98,56 @@ on:
         required: false
         type: string
         default: "true"
+      postgres-enabled:
+        description: "Whether the PostgreSQL service is enabled"
+        required: false
+        type: string
+        default: "false"
+      postgres-image:
+        description: "PostgreSQL Docker image reference (required when postgres-enabled is true)"
+        required: false
+        type: string
+        default: ""
+      postgres-db:
+        description: "PostgreSQL database created at container startup"
+        required: false
+        type: string
+        default: "test"
+      postgres-user:
+        description: "PostgreSQL superuser created at container startup"
+        required: false
+        type: string
+        default: "test"
+      postgres-password:
+        description: "PostgreSQL test password (fixed CI test credential, not a secret)"
+        required: false
+        type: string
+        default: "test"
+      postgres-port:
+        description: "Host port mapped to the PostgreSQL container's 5432"
+        required: false
+        type: string
+        default: "5432"
+      postgres-initdb-args:
+        description: "Extra initdb arguments (POSTGRES_INITDB_ARGS)"
+        required: false
+        type: string
+        default: ""
+      postgres-health-retries:
+        description: "PostgreSQL health check retry count"
+        required: false
+        type: string
+        default: "10"
+      postgres-health-interval:
+        description: "PostgreSQL health check interval as a Docker duration (e.g. 2s, 500ms)"
+        required: false
+        type: string
+        default: "2s"
+      postgres-health-timeout:
+        description: "PostgreSQL health check timeout as a Docker duration (e.g. 5s)"
+        required: false
+        type: string
+        default: "5s"
       go-sum-file:
         description: "Path to go.sum file for dependency verification"
         required: true
@@ -115,8 +165,8 @@ jobs:
   # Preflight: validate the caller-provided test matrix on a Linux runner
   #
   # This gates test-go (via `needs`) so an unsupported Windows runner fails fast with a
-  # clear message BEFORE test-go is scheduled. test-go declares a service container
-  # (redis, or a busybox placeholder when Redis is disabled), and GitHub initializes
+  # clear message BEFORE test-go is scheduled. test-go declares service containers
+  # (redis and postgres, each a busybox placeholder when disabled), and GitHub initializes
   # service containers during job setup — a phase that runs before every step and fails
   # on Windows (service containers are Linux-only). An in-step guard inside test-go
   # therefore cannot reliably run first; this preflight can, because a failed `needs`
@@ -182,8 +232,8 @@ jobs:
 
           # Collect every runner OS from both include-based and classic matrix shapes,
           # then reject any non-Linux runner. This workflow is bash-only AND the
-          # test-go job unconditionally declares a service container (redis, or a
-          # busybox placeholder when disabled). Service containers require Docker and
+          # test-go job unconditionally declares service containers (redis and postgres,
+          # each a busybox placeholder when disabled). Service containers require Docker and
           # only run on Linux runners, so a macOS or Windows leg would fail at job
           # setup ("Initialize containers") before any step runs.
           UNSUPPORTED=$(jq -r '
@@ -222,15 +272,40 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     # Redis service container (conditionally enabled)
-    # The busybox placeholder (used when Redis is disabled) is digest-pinned to remove the
-    # floating ":latest" tag. The redis image intentionally follows inputs.redis-version, so
-    # it is tag-based by design (digest-pinning would defeat that configurability).
+    # Enabled: the image configure-redis resolved and validated, REDIS_IMAGE in
+    # 20-redis.env (pinned by tag and digest). Disabled: an idle busybox placeholder,
+    # pinned by tag and digest too. Every workflow and fixture repeats the placeholder
+    # reference verbatim, so a bump replaces each copy (Guardian's
+    # TestServiceImagePinsMatch checks that they match).
     services:
       redis:
-        image: ${{ inputs.redis-enabled == 'true' && format('redis:{0}', inputs.redis-version) || 'busybox@sha256:dc2d74b28e4cf8984fa52af1f39bc7c3d9c73760b41a74d629f5d11b1ab28616' }}
+        image: ${{ inputs.redis-enabled == 'true' && inputs.redis-image || 'busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4' }}
         options: ${{ inputs.redis-enabled == 'true' && format('--health-cmd "redis-cli ping" --health-interval {0}s --health-timeout {1}s --health-retries {2}', inputs.redis-health-interval, inputs.redis-health-timeout, inputs.redis-health-retries) || '--entrypoint sh' }}
         ports:
           - ${{ inputs.redis-enabled == 'true' && format('{0}:{0}', inputs.redis-port) || '9999:9999' }}
+
+      # PostgreSQL service container (opt-in via ENABLE_POSTGRES_SERVICE)
+      # Enabled: the configured, digest-pinned image. The health check goes over TCP
+      # (-h 127.0.0.1) because the image's first-start init server listens only on the
+      # Unix socket, so the job waits for the final server. PGDATA lives under
+      # /var/lib/postgresql (PostgreSQL 18+ images), mounted as tmpfs: faster, and
+      # nothing persists. Health interval/timeout inputs are Docker durations (setup
+      # turns whole seconds into "<n>s"). The user and database names are single-quoted
+      # for the check's shell; configure-postgres allows no quote or space in them.
+      # Disabled: the same idle busybox placeholder Redis uses. Its port entry names only
+      # the container port, so Docker picks a free host port: it can never collide with
+      # Redis's 9999:9999 placeholder or anything else on the runner (an entry is still
+      # needed because each `ports` item must be a non-empty string).
+      postgres:
+        image: ${{ inputs.postgres-enabled == 'true' && inputs.postgres-image || 'busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4' }}
+        env:
+          POSTGRES_DB: ${{ inputs.postgres-db }}
+          POSTGRES_USER: ${{ inputs.postgres-user }}
+          POSTGRES_PASSWORD: ${{ inputs.postgres-password }}
+          POSTGRES_INITDB_ARGS: ${{ inputs.postgres-initdb-args }}
+        options: ${{ inputs.postgres-enabled == 'true' && format('--health-cmd "pg_isready -h 127.0.0.1 -U ''{0}'' -d ''{1}''" --health-interval {2} --health-timeout {3} --health-retries {4} --tmpfs /var/lib/postgresql', inputs.postgres-user, inputs.postgres-db, inputs.postgres-health-interval, inputs.postgres-health-timeout, inputs.postgres-health-retries) || '--entrypoint sh' }}
+        ports:
+          - ${{ inputs.postgres-enabled == 'true' && format('{0}:5432', inputs.postgres-port) || '5432' }}
 
     steps:
       # --------------------------------------------------------------------
@@ -305,19 +380,31 @@ jobs:
           runner-os: ${{ matrix.os }}
 
       # --------------------------------------------------------------------
-      # Setup Redis service using composite action with caching
+      # Verify the Redis service container and export its connection settings
       # --------------------------------------------------------------------
       - name: 🗄️ Setup Redis Service
         id: setup-redis
         uses: ./.github/actions/setup-redis-service
         with:
           redis-enabled: ${{ inputs.redis-enabled }}
-          redis-version: ${{ inputs.redis-version }}
           redis-host: ${{ inputs.redis-host }}
           redis-port: ${{ inputs.redis-port }}
-          matrix-os: ${{ matrix.os }}
-          use-cache: "true"
           trust-service-health: ${{ inputs.redis-trust-service-health }}
+
+      # --------------------------------------------------------------------
+      # Prepare the PostgreSQL service and export its connection URL
+      # magex postgres:setup waits for the server (pg_isready via docker exec into
+      # the service container), creates the configured extensions, runs the init SQL,
+      # and writes the URL to $GITHUB_ENV under MAGE_X_POSTGRES_URL_ENV. magex reads
+      # every other MAGE_X_POSTGRES_* setting from .github/env itself (the files win
+      # over step env), so only the container id is passed, preserved from the files.
+      # --------------------------------------------------------------------
+      - name: 🐘 Setup PostgreSQL Service
+        if: inputs.postgres-enabled == 'true' && runner.os == 'Linux'
+        env:
+          MAGE_X_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          MAGE_X_ENV_PRESERVE: MAGE_X_POSTGRES_CONTAINER
+        run: magex postgres:setup
 
       # --------------------------------------------------------------------
       # Start test timer
@@ -504,43 +591,6 @@ jobs:
           cache-prefix: cache-stats
           gomod-cache-hit: ${{ steps.setup-go-test.outputs.module-cache-hit }}
           gobuild-cache-hit: ${{ steps.setup-go-test.outputs.build-cache-hit }}
-          redis-enabled: ${{ inputs.redis-enabled }}
-          redis-cache-hit: ${{ steps.setup-redis.outputs.cache-hit }}
-          redis-image-size: ${{ steps.setup-redis.outputs.image-size }}
-          redis-operation-time: ${{ steps.setup-redis.outputs.cache-operation-time }}
-
-      # --------------------------------------------------------------------
-      # Report Redis cache performance metrics
-      # --------------------------------------------------------------------
-      - name: 📊 Report Redis Cache Performance
-        if: inputs.redis-enabled == 'true'
-        env:
-          # Route caller-provided inputs and step outputs through env: (shell-safety invariant).
-          REDIS_ENABLED: ${{ inputs.redis-enabled }}
-          REDIS_VERSION: ${{ inputs.redis-version }}
-          REDIS_CACHE_HIT: ${{ steps.setup-redis.outputs.cache-hit }}
-          REDIS_IMAGE_SIZE: ${{ steps.setup-redis.outputs.image-size }}
-          REDIS_CACHE_OP_TIME: ${{ steps.setup-redis.outputs.cache-operation-time }}
-          REDIS_CONNECTION_TIME: ${{ steps.setup-redis.outputs.connection-time }}
-        run: |
-          # Strip CR/LF from caller-controlled inputs and step outputs before logging so a
-          # crafted value (e.g. a redis-version with an embedded newline) can't start a new
-          # line beginning with '::' and inject a GitHub workflow command (workflow-command
-          # injection). These are plain log lines — not ::commands — so removing newlines is
-          # sufficient and keeps values readable (percent-encoding is only decoded inside a
-          # ::command, and would visibly mangle legitimate values here).
-          for _v in REDIS_ENABLED REDIS_VERSION REDIS_CACHE_HIT REDIS_IMAGE_SIZE REDIS_CACHE_OP_TIME REDIS_CONNECTION_TIME; do
-            _tmp="${!_v}"; _tmp="${_tmp//$'\r'/}"; _tmp="${_tmp//$'\n'/}"; printf -v "$_v" '%s' "$_tmp"
-          done
-
-          echo "📊 Redis Cache Performance Report"
-          echo "================================="
-          echo "• Redis Enabled: ${REDIS_ENABLED}"
-          echo "• Redis Version: ${REDIS_VERSION}"
-          echo "• Cache Hit: ${REDIS_CACHE_HIT}"
-          echo "• Image Size: ${REDIS_IMAGE_SIZE}MB"
-          echo "• Cache Operation Time: ${REDIS_CACHE_OP_TIME}s"
-          echo "• Connection Time: ${REDIS_CONNECTION_TIME}s"
 
       # --------------------------------------------------------------------
       # Upload performance cache statistics for completion report

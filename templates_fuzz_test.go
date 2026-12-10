@@ -103,9 +103,14 @@ func newTemplateValidationHandler(t *testing.T) http.Handler {
 		validateTemplateInjectionPatterns(t, templateFields)
 
 		response := createValidationResponse(sentValidation)
+		respJSON, marshalErr := json.Marshal(response) //nolint:musttag // ValidateTemplateResponse has appropriate JSON tags
+		if marshalErr != nil {
+			t.Errorf("Failed to marshal response JSON: %v", marshalErr)
+			return
+		}
+
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		respJSON, _ := json.Marshal(response) //nolint:musttag // ValidateTemplateResponse has appropriate JSON tags
 		_, _ = w.Write(respJSON)
 	})
 }
@@ -164,9 +169,14 @@ func newTemplateQueryHandler(t *testing.T, templateType, layoutTemplate string) 
 			},
 		}
 
+		respJSON, marshalErr := json.Marshal(response) //nolint:musttag // templatesResponse has appropriate JSON tags
+		if marshalErr != nil {
+			t.Errorf("Failed to marshal response JSON: %v", marshalErr)
+			return
+		}
+
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		respJSON, _ := json.Marshal(response) //nolint:musttag // templatesResponse has appropriate JSON tags
 		_, _ = w.Write(respJSON)
 	})
 }
@@ -235,9 +245,14 @@ func newTemplatedEmailHandler(t *testing.T) http.Handler {
 			Message:   "OK",
 		}
 
+		respJSON, marshalErr := json.Marshal(response) //nolint:musttag // EmailResponse has appropriate JSON tags
+		if marshalErr != nil {
+			t.Errorf("Failed to marshal response JSON: %v", marshalErr)
+			return
+		}
+
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		respJSON, _ := json.Marshal(response) //nolint:musttag // EmailResponse has appropriate JSON tags
 		_, _ = w.Write(respJSON)
 	})
 }
@@ -311,9 +326,14 @@ func newTemplateBatchHandler(t *testing.T, expectedBatchSize int) http.Handler {
 			})
 		}
 
+		respJSON, marshalErr := json.Marshal(responses) //nolint:musttag // EmailResponse slice has appropriate JSON tags
+		if marshalErr != nil {
+			t.Errorf("Failed to marshal response JSON: %v", marshalErr)
+			return
+		}
+
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		respJSON, _ := json.Marshal(responses) //nolint:musttag // EmailResponse slice has appropriate JSON tags
 		_, _ = w.Write(respJSON)
 	})
 }
