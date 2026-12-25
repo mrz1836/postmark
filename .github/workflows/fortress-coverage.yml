@@ -2108,7 +2108,7 @@ jobs:
           fi
 
       # --------------------------------------------------------------------
-      # Test deployed URLs (30 second timeout max)
+      # Test deployed URLs (retries up to GO_COVERAGE_URL_CHECK_TIMEOUT seconds)
       # --------------------------------------------------------------------
       - name: 🔍 Test deployed URLs
         if: (github.event_name == 'push' || github.event_name == 'pull_request') && env.GO_COVERAGE_SKIP_URL_CHECKS != 'true'
@@ -2201,21 +2201,15 @@ jobs:
             echo ""
             echo "🔗 Testing: $url"
 
-            # Progressive backoff retry logic with configurable timeout
+            # Progressive backoff until the total timeout. A GitHub Pages build can
+            # take minutes to publish, so an attempt count must not end the wait
+            # early. Every URL gets at least one attempt, even after the deadline.
             HTTP_STATUS=""
             ATTEMPT=1
-            BACKOFF_DELAYS=(5 10 20 30 45)  # Progressive delays in seconds
+            BACKOFF_DELAYS=(5 10 20 30 45)  # Delays in seconds, the last one repeats
             URL_SUCCESS=false
 
-            while [[ $ATTEMPT -le 5 ]]; do
-              # Check if we've exceeded the total timeout
-              CURRENT_TIME=$(date +%s)
-              ELAPSED=$((CURRENT_TIME - START_TIME))
-              if [[ $ELAPSED -ge $TIMEOUT_SECONDS ]]; then
-                echo "  ⏰ Total timeout (${TIMEOUT_SECONDS}s) exceeded, stopping retries"
-                break
-              fi
-
+            while true; do
               HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" --connect-timeout 5 --max-time 10 "$url" 2>/dev/null || echo "000")
 
               if [[ "$HTTP_STATUS" == "200" ]]; then
@@ -2223,21 +2217,26 @@ jobs:
                 CRITICAL_SUCCESS=$((CRITICAL_SUCCESS + 1))
                 URL_SUCCESS=true
                 break
-              else
-                echo "  ❌ FAILED ($HTTP_STATUS) on attempt $ATTEMPT"
-
-                if [[ $ATTEMPT -lt 5 ]]; then
-                  DELAY=${BACKOFF_DELAYS[$((ATTEMPT - 1))]}
-                  echo "  ⏳ Retrying in ${DELAY}s... (progressive backoff)"
-                  sleep $DELAY
-                fi
               fi
+
+              echo "  ❌ FAILED ($HTTP_STATUS) on attempt $ATTEMPT"
+
+              REMAINING=$((TIMEOUT_SECONDS - ($(date +%s) - START_TIME)))
+              if [[ $REMAINING -le 0 ]]; then
+                echo "  ⏰ Total timeout (${TIMEOUT_SECONDS}s) exceeded, stopping retries"
+                break
+              fi
+
+              DELAY=${BACKOFF_DELAYS[$((ATTEMPT > 5 ? 4 : ATTEMPT - 1))]}
+              DELAY=$((DELAY < REMAINING ? DELAY : REMAINING))
+              echo "  ⏳ Retrying in ${DELAY}s... (progressive backoff)"
+              sleep $DELAY
 
               ATTEMPT=$((ATTEMPT + 1))
             done
 
             if [[ "$URL_SUCCESS" == "false" ]]; then
-              echo "  💥 Final result: FAILED after $((ATTEMPT - 1)) attempts"
+              echo "  💥 Final result: FAILED after $ATTEMPT attempts"
             fi
           done
 

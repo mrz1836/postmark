@@ -279,7 +279,7 @@ jobs:
     # TestServiceImagePinsMatch checks that they match).
     services:
       redis:
-        image: ${{ inputs.redis-enabled == 'true' && inputs.redis-image || 'busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4' }}
+        image: ${{ inputs.redis-enabled == 'true' && inputs.redis-image || 'busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5' }}
         options: ${{ inputs.redis-enabled == 'true' && format('--health-cmd "redis-cli ping" --health-interval {0}s --health-timeout {1}s --health-retries {2}', inputs.redis-health-interval, inputs.redis-health-timeout, inputs.redis-health-retries) || '--entrypoint sh' }}
         ports:
           - ${{ inputs.redis-enabled == 'true' && format('{0}:{0}', inputs.redis-port) || '9999:9999' }}
@@ -297,7 +297,7 @@ jobs:
       # Redis's 9999:9999 placeholder or anything else on the runner (an entry is still
       # needed because each `ports` item must be a non-empty string).
       postgres:
-        image: ${{ inputs.postgres-enabled == 'true' && inputs.postgres-image || 'busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4' }}
+        image: ${{ inputs.postgres-enabled == 'true' && inputs.postgres-image || 'busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5' }}
         env:
           POSTGRES_DB: ${{ inputs.postgres-db }}
           POSTGRES_USER: ${{ inputs.postgres-user }}
