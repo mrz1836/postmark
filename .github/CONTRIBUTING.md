@@ -13,7 +13,7 @@ Thanks for taking the time to contribute! This project thrives on clear, well-te
 5. Write tests.
 6. Open a pull request with a clear list of changes.
 
-More info on [pull requests](http://help.github.com/pull-requests/).
+More info on [pull requests](https://docs.github.com/en/pull-requests).
 
 <br/>
 
